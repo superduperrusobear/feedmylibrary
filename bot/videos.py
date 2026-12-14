@@ -1,4 +1,5 @@
 import asyncio
+import time
 from pathlib import Path
 
 from telegram import Bot, Message, Update
@@ -14,19 +15,40 @@ from database.users import User
 
 PICKS = "picks"
 NEXT_PICK = "next_pick"
+PICK_TTL = 3600
 SEND_TIMEOUT = 600
 UPLOAD_LIMIT = 50 * 1024 * 1024
 
 
-async def offer_choice(message: Message, context: ContextTypes.DEFAULT_TYPE, url: str, fields: dict[str, str]) -> None:
+def _prune_picks(picks: dict, now: float) -> None:
+    expired = [key for key, (_, _, _, created) in picks.items() if now - created > PICK_TTL]
+    for key in expired:
+        picks.pop(key, None)
+
+
+async def offer_choice(message: Message, context: ContextTypes.DEFAULT_TYPE, user_id: int, url: str, fields: dict[str, str]) -> None:
+    now = time.monotonic()
+    picks = context.bot_data.setdefault(PICKS, {})
+    _prune_picks(picks, now)
     key = context.bot_data.get(NEXT_PICK, 0) + 1
     context.bot_data[NEXT_PICK] = key
-    context.bot_data.setdefault(PICKS, {})[key] = (url, fields)
+    picks[key] = (user_id, url, fields, now)
     await message.reply_text(views.PICK, reply_markup=views.pick_controls(key))
 
 
-def take_pick(context: ContextTypes.DEFAULT_TYPE, key: int) -> tuple[str, dict[str, str]] | None:
-    return context.bot_data.get(PICKS, {}).pop(key, None)
+def take_pick(context: ContextTypes.DEFAULT_TYPE, user_id: int, key: int) -> tuple[str, dict[str, str]] | None:
+    picks = context.bot_data.get(PICKS, {})
+    entry = picks.get(key)
+    if entry is None:
+        return None
+    owner_id, url, fields, created = entry
+    if time.monotonic() - created > PICK_TTL:
+        picks.pop(key, None)
+        return None
+    if owner_id != user_id:
+        return None
+    picks.pop(key, None)
+    return url, fields
 
 
 async def send_file(bot: Bot, chat_id: int, path: Path, title: str) -> None:

@@ -14,10 +14,12 @@ from bot.videos import offer_choice
 from core import accounts, metadata, pipeline
 from core import videos as core_videos
 from core.accounts import ReviewRequired
-from core.errors import as_app_error
+from core.errors import AppError, as_app_error
 from database import jobs, libraries
 from database.jobs import Job
 from database.users import User
+
+MAX_LINKS = 5
 
 log = logging.getLogger(__name__)
 
@@ -113,9 +115,11 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User
     message = update.effective_message
     links, fields = parse.urls(message.text), parse.fields(message.text)
     if links:
+        if len(links) > MAX_LINKS:
+            raise AppError(f"send at most {MAX_LINKS} links at a time")
         for url in links:
             if core_videos.allowed(user):
-                await offer_choice(message, context, url, fields)
+                await offer_choice(message, context, user.id, url, fields)
             else:
                 await new_card(context.bot, message, user, url, fields)
         return
@@ -136,6 +140,8 @@ async def on_save(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User
         if job:
             await do_save(context.bot, user, job)
         return
+    if len(links) > MAX_LINKS:
+        raise AppError(f"send at most {MAX_LINKS} links at a time")
     fields = parse.fields(message.text)
     for url in links:
         job = await new_card(context.bot, message, user, url, fields)

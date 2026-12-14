@@ -71,9 +71,10 @@ def run() -> None:
     db.init()
     jobs.reset_stuck()
     created = layout.repair()
+    cleaned = layout.clean_staging()
     for name, path in layout.mapping():
         log.info("%-16s %s", name, path)
-    log.info("repaired %s missing folders", created)
+    log.info("repaired %s missing folders, cleaned %s leftover staging items", created, cleaned)
     private = filters.ChatType.PRIVATE
     app = Application.builder().token(config.TELEGRAM_TOKEN).concurrent_updates(True).post_init(_start).build()
     for names, handler in COMMANDS.items():

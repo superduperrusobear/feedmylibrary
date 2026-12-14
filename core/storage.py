@@ -56,8 +56,20 @@ def staging(root: Path) -> Path:
     return path
 
 
+def unique_path(dest: Path) -> Path:
+    if not dest.exists():
+        return dest
+    n = 2
+    while True:
+        candidate = dest.with_name(f"{dest.stem} ({n}){dest.suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
 def commit(src: Path, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
+    dest = unique_path(dest)
     os.replace(src, dest)
     return dest
 

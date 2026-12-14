@@ -20,7 +20,7 @@ def pal(admin):
 
 @pytest.fixture
 def fake_download(monkeypatch, tmp_path):
-    def download_video(url, dest_dir):
+    def download_video(url, dest_dir, max_filesize=None):
         path = dest_dir / "abc.mp4"
         path.write_bytes(b"x" * 1000)
         return path
@@ -77,7 +77,7 @@ def test_actual_downloaded_size_enforces_quota(admin, pal, monkeypatch):
     monkeypatch.setattr(probe, "probe", lambda url, fmt=None: {"id": "abc", "title": "Clip"})
     staged = []
 
-    def download_video(url, dest_dir):
+    def download_video(url, dest_dir, max_filesize=None):
         path = dest_dir / "abc.mp4"
         path.write_bytes(b"x" * 1000)
         staged.append(path)
@@ -132,3 +132,19 @@ def test_purge_removes_videos(admin, pal, fake_download):
     assert video_rows.get(video.id).status == video_rows.DELETED
     assert not Path(video.path).exists()
     assert jobs.stats(pal.id)[0]["used_bytes"] == 0
+
+
+def test_pick_is_bound_to_owner():
+    import asyncio
+    from types import SimpleNamespace
+    from bot import videos as bot_videos
+
+    class Msg:
+        async def reply_text(self, *args, **kwargs):
+            return None
+
+    ctx = SimpleNamespace(bot_data={})
+    asyncio.run(bot_videos.offer_choice(Msg(), ctx, 10, "https://example.com/a", {}))
+    assert bot_videos.take_pick(ctx, 99, 1) is None
+    assert bot_videos.take_pick(ctx, 10, 1) == ("https://example.com/a", {})
+    assert bot_videos.take_pick(ctx, 10, 1) is None

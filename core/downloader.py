@@ -1,25 +1,38 @@
+import threading
+import time
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from core.probe import AUDIO_FORMAT, BASE_OPTS, VIDEO_FORMAT
+from core import net
+from core.errors import is_permanent_ytdlp
+from core.probe import AUDIO_FORMAT, VIDEO_FORMAT, ytdlp_opts
 
-ATTEMPTS = 3
+RETRY_DELAYS = (2, 5)
+MAX_CONCURRENT_DOWNLOADS = 3
 
-
-def _fetch(url: str, opts: dict) -> Path:
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            with YoutubeDL({**BASE_OPTS, **opts}) as ydl:
-                info = ydl.extract_info(url, download=True)
-            return Path(info["requested_downloads"][0]["filepath"])
-        except DownloadError:
-            if attempt == ATTEMPTS:
-                raise
+_slots = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
 
 
-def download(url: str, dest_dir: Path) -> Path:
+def _fetch(url: str, opts: dict, max_filesize: int | None = None) -> Path:
+    net.require_public_url(url)
+    extra = dict(opts)
+    if max_filesize and max_filesize > 0:
+        extra["max_filesize"] = max_filesize
+    with _slots:
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            try:
+                with YoutubeDL(ytdlp_opts(**extra)) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                return Path(info["requested_downloads"][0]["filepath"])
+            except DownloadError as e:
+                if is_permanent_ytdlp(e) or attempt >= len(RETRY_DELAYS):
+                    raise
+                time.sleep(RETRY_DELAYS[attempt])
+
+
+def download(url: str, dest_dir: Path, max_filesize: int | None = None) -> Path:
     return _fetch(
         url,
         {
@@ -27,10 +40,11 @@ def download(url: str, dest_dir: Path) -> Path:
             "outtmpl": str(dest_dir / "%(id)s.%(ext)s"),
             "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}],
         },
+        max_filesize=max_filesize,
     )
 
 
-def download_video(url: str, dest_dir: Path) -> Path:
+def download_video(url: str, dest_dir: Path, max_filesize: int | None = None) -> Path:
     return _fetch(
         url,
         {
@@ -38,4 +52,5 @@ def download_video(url: str, dest_dir: Path) -> Path:
             "merge_output_format": "mp4",
             "outtmpl": str(dest_dir / "%(id)s.%(ext)s"),
         },
+        max_filesize=max_filesize,
     )

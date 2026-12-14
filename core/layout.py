@@ -64,3 +64,20 @@ def repair() -> int:
             path.mkdir(parents=True, exist_ok=True)
             created += 1
     return created
+
+
+def clean_staging() -> int:
+    removed = 0
+    for root in (config.LIBRARY_ROOT, config.VIDEO_ROOT):
+        incoming = root / ".incoming"
+        if not incoming.is_dir():
+            continue
+        for item in incoming.iterdir():
+            if item.name == ".ndignore":
+                continue
+            if item.is_dir():
+                storage.remove_tree(item)
+            else:
+                item.unlink(missing_ok=True)
+            removed += 1
+    return removed

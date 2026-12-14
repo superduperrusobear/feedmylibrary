@@ -47,3 +47,9 @@ def test_staging_and_commit(tmp_path):
     dest = commit(src, tmp_path / "A" / "B" / "song.opus")
     assert dest.read_bytes() == b"data"
     assert not src.exists()
+
+    second = stage / "file2.opus"
+    second.write_bytes(b"other")
+    dest2 = commit(second, tmp_path / "A" / "B" / "song.opus")
+    assert dest2.name == "song (2).opus"
+    assert dest.read_bytes() == b"data" and dest2.read_bytes() == b"other"

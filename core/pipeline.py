@@ -19,10 +19,10 @@ def cover(track: Track) -> bytes:
     return (artwork.fetch(track.art_url) if track.art_url else None) or artwork.placeholder()
 
 
-def save(track: Track, library: str) -> Path:
+def save(track: Track, library: str, max_filesize: int | None = None) -> Path:
     art = artwork.fetch(track.art_url) if track.art_url else None
     with stage("download"):
-        native = downloader.download(track.source_url, storage.staging(config.LIBRARY_ROOT))
+        native = downloader.download(track.source_url, storage.staging(config.LIBRARY_ROOT), max_filesize=max_filesize)
     try:
         with stage("save"):
             tagger.tag(native, track, art)

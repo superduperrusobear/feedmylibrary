@@ -115,6 +115,8 @@ Copy `.env.example` to `.env`. It only holds what the bot cannot know on its own
 | `MEDIA_DIR` | The one folder holding `music/` and `videos/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
 | `DB_PATH` | SQLite database |
 | `USER_AGENT` | MusicBrainz requires a contact URL or email |
+| `COOKIES_FILE` | Optional Netscape-format `cookies.txt` for yt-dlp (defaults to `cookies.txt` next to the database if present) |
+| `YTDLP_PROXY` | Optional HTTP/SOCKS proxy URL for yt-dlp only |
 | `JELLYFIN_URL` | How the bot reaches Jellyfin. Leave empty to disable the integration |
 | `JELLYFIN_PUBLIC_URL` | Address users open; sent with their login |
 | `JELLYFIN_API_KEY` | API key from the Jellyfin dashboard |

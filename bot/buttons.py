@@ -37,7 +37,7 @@ async def _review(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, admi
 
 
 async def _pick(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: User, key: int, video: bool) -> None:
-    pick = videos.take_pick(context, key)
+    pick = videos.take_pick(context, user.id, key)
     if pick is None:
         await query.answer(views.CLOSED)
         return

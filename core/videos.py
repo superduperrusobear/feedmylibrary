@@ -70,15 +70,18 @@ def _target_path(user: User, info: dict, suffix: str) -> Path:
 
 def fetch(user: User, url: str) -> Fetched:
     user = users.get(user.id)
-    if not allowed(user):
+    if user is None or not user.active or not allowed(user):
         raise AppError(NO_PERMISSION)
     with stage("probe"):
         info = probe.probe(url, probe.VIDEO_FORMAT)
     estimate = metadata.estimate_size(info)
     _require_size(user, estimate)
     accounts.require_quota(user, estimate)
+    caps = [c for c in (user.video_max_bytes, accounts.remaining_quota(user)) if c is not None]
+    cap = min(caps) if caps else None
     with stage("download"):
-        path = downloader.download_video(url, storage.staging(config.VIDEO_ROOT))
+        staging = storage.staging(config.VIDEO_ROOT)
+        path = downloader.download_video(url, staging, max_filesize=cap) if cap is not None else downloader.download_video(url, staging)
     size = path.stat().st_size
     try:
         _require_size(user, size)

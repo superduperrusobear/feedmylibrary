@@ -57,3 +57,12 @@ def test_bad_jellyfin_path_is_reported(env, monkeypatch, value):
     monkeypatch.setattr(config, "JELLYFIN_URL", "http://jellyfin:8096")
     monkeypatch.setattr(config, "JELLYFIN_API_KEY", "key")
     assert any(problem.startswith("jellyfin music:") for problem in layout.problems())
+
+
+def test_clean_staging_keeps_ndignore(admin):
+    layout.repair()
+    part = config.LIBRARY_ROOT / ".incoming" / "leftover.part"
+    part.write_bytes(b"partial")
+    assert layout.clean_staging() == 1
+    assert not part.exists()
+    assert (config.LIBRARY_ROOT / ".incoming" / ".ndignore").exists()

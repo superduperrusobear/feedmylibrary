@@ -19,6 +19,8 @@ VIDEO_ROOT = MEDIA_DIR / "videos"
 DB_PATH = Path(_env("DB_PATH", "data/feedmylibrary.db"))
 
 USER_AGENT = _env("USER_AGENT", "feedmylibrary/0.1")
+COOKIES_FILE = Path(_env("COOKIES_FILE")) if _env("COOKIES_FILE") else DB_PATH.parent / "cookies.txt"
+YTDLP_PROXY = _env("YTDLP_PROXY")
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")
 JELLYFIN_PUBLIC_URL = _env("JELLYFIN_PUBLIC_URL", JELLYFIN_URL).rstrip("/")
@@ -30,3 +32,7 @@ JELLYFIN_VIDEO_PATH = str(PurePosixPath(JELLYFIN_MEDIA_PATH) / "videos")
 
 def jellyfin_enabled() -> bool:
     return bool(JELLYFIN_URL and JELLYFIN_API_KEY)
+
+
+def cookies_file() -> Path | None:
+    return COOKIES_FILE if COOKIES_FILE and COOKIES_FILE.is_file() else None

@@ -322,16 +322,25 @@ def review(admin: User, job: Job | None, approve: bool) -> tuple[Job, User]:
     return job, owner
 
 
+def remaining_quota(user: User) -> int | None:
+    if user.quota_bytes is None:
+        return None
+    return max(0, user.quota_bytes - used_bytes(user.id))
+
+
 def save_song(user: User, job: Job, reviewed: bool = False) -> Path:
     library = libraries.get(job.library_id)
     if library is None or libraries.member_role(library.id, user.id) not in WRITE_ROLES:
         raise AppError(NO_PERMISSION)
     user = users.get(user.id)
+    if user is None or not user.active:
+        raise AppError(NO_PERMISSION)
     require_quota(user, job.track.size)
     _require_limit(user)
     if not reviewed:
         _require_review(job)
-    path = pipeline.save(job.track, library.name)
+    cap = remaining_quota(user)
+    path = pipeline.save(job.track, library.name, max_filesize=cap) if cap is not None else pipeline.save(job.track, library.name)
     try:
         require_quota(user, path.stat().st_size)
     except AppError:
