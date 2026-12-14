@@ -366,3 +366,72 @@ def test_unrelated_audit_does_not_trigger_sync(admin, fake):
 def test_manual_sync_runs_full_refresh(admin, fake):
     jellyfin.sync(refresh=True)
     assert fake.full_refreshes == 1
+
+
+def test_password_falls_back_to_reset_then_set(admin, fake, monkeypatch):
+    pal = _member(admin, 2, "pal", BASIC)
+    jellyfin.sync()
+    real = jellyfin._call
+    calls = []
+
+    def require_reset(method, path, **kw):
+        if (method, path) == ("POST", "/Users/Password"):
+            body = kw["json"]
+            calls.append(body)
+            if not body.get("ResetPassword") and not any(c.get("ResetPassword") for c in calls[:-1]):
+                raise AppError("jellyfin POST /Users/Password -> 400 wrong password")
+            if body.get("ResetPassword"):
+                return None
+        return real(method, path, **kw)
+
+    monkeypatch.setattr(jellyfin, "_call", require_reset)
+    jellyfin.set_password(users.get(pal.id), "brandnew")
+    assert calls == [
+        {"CurrentPw": "", "NewPw": "brandnew"},
+        {"ResetPassword": True},
+        {"CurrentPw": "", "NewPw": "brandnew"},
+    ]
+    account = next(u for u in fake.users.values() if u["Name"] == "pal")
+    assert fake.passwords[account["Id"]] == "brandnew"
+
+
+def test_item_refresh_falls_back_to_full_refresh_and_requeues_on_outage(admin, fake, monkeypatch):
+    pal = _member(admin, 2, "pal", BASIC)
+    jellyfin.sync()
+    home = libraries.default_for(pal.id)
+    real = jellyfin._call
+
+    def fail_item(method, path, **kw):
+        if method == "POST" and path.startswith("/Items/") and path.endswith("/Refresh"):
+            raise AppError("jellyfin POST /Items/.../Refresh -> 404 not found")
+        return real(method, path, **kw)
+
+    monkeypatch.setattr(jellyfin, "_call", fail_item)
+    assert jellyfin.refresh({home.id}, set()) == 1
+    assert fake.full_refreshes == 1
+
+    def offline(method, path, **kw):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(jellyfin, "_call", offline)
+    assert jellyfin.refresh({home.id}, set()) == 0
+    assert audit.take_dirty() == ({home.id}, set())
+
+
+def test_add_folder_waits_for_item_id(admin, fake, monkeypatch):
+    monkeypatch.setattr(jellyfin, "FOLDER_WAIT_SECONDS", 0)
+    real = jellyfin._call
+    polls = {"n": 0}
+
+    def delayed_id(method, path, **kw):
+        result = real(method, path, **kw)
+        if (method, path) == ("GET", "/Library/VirtualFolders") and "boss" in fake.folders:
+            polls["n"] += 1
+            if polls["n"] == 1:
+                return [{**f, "ItemId": None} if f["Name"] == "boss" else f for f in result]
+        return result
+
+    monkeypatch.setattr(jellyfin, "_call", delayed_id)
+    result = jellyfin.sync()
+    assert result.conflicts == []
+    assert libraries.by_name("boss").jellyfin_id == fake.folder_id("boss")

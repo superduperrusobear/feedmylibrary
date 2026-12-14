@@ -38,5 +38,14 @@ def test_saved_size_and_stats(admin, tmp_path):
     assert (row["used_bytes"], row["downloads"], row["saved"]) == (1000, 1, 1)
 
 
+def test_claim_saving_is_atomic_and_reset_stuck_recovers(admin):
+    job = _job(admin)
+    assert jobs.claim_saving(job) is True
+    assert jobs.claim_saving(job) is False
+    jobs.reset_stuck()
+    assert jobs.get(job.id).status == jobs.FAILED
+    assert jobs.claim_saving(jobs.get(job.id)) is True
+
+
 def test_missing(env):
     assert jobs.get(999) is None

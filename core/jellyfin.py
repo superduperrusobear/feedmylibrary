@@ -1,6 +1,7 @@
 import logging
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -11,7 +12,7 @@ import config
 from core import layout, storage
 from core import videos as core_videos
 from core.errors import AppError
-from database import libraries, users
+from database import audit, libraries, users
 from database.users import User
 
 MUSIC = "music"
@@ -19,10 +20,18 @@ HOME_VIDEOS = "homevideos"
 VIDEO_SUFFIX = " videos"
 PASSWORD_BYTES = 12
 MIN_PASSWORD_LEN = 4
+FOLDER_WAIT_ATTEMPTS = 5
+FOLDER_WAIT_SECONDS = 0.5
 TIMEOUT = 30
 ERROR_TEXT = 200
 CLIENT = 'MediaBrowser Client="feedmylibrary", Device="bot", DeviceId="feedmylibrary-bot", Version="1.0"'
-REFRESH_PARAMS = {"Recursive": "true", "MetadataRefreshMode": "Default", "ImageRefreshMode": "Default"}
+REFRESH_PARAMS = {
+    "Recursive": "true",
+    "MetadataRefreshMode": "Default",
+    "ImageRefreshMode": "Default",
+    "ReplaceAllMetadata": "false",
+    "ReplaceAllImages": "false",
+}
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -112,11 +121,14 @@ def _add_folder(target: Target) -> str:
     options = {"LibraryOptions": {"EnableRealtimeMonitor": True, "PathInfos": [{"Path": target.path}]}}
     params = {"name": target.name, "collectionType": target.collection, "paths": [target.path], "refreshLibrary": "true"}
     _call("POST", "/Library/VirtualFolders", params=params, json=options)
-    created = next((folder for folder in _folders() if folder["Name"] == target.name), None)
-    if created is None:
-        raise AppError(f"jellyfin did not create library {target.name}")
-    target.record(created["ItemId"])
-    return created["ItemId"]
+    for attempt in range(FOLDER_WAIT_ATTEMPTS):
+        created = next((folder for folder in _folders() if folder["Name"] == target.name and folder.get("ItemId")), None)
+        if created is not None:
+            target.record(created["ItemId"])
+            return created["ItemId"]
+        if attempt + 1 < FOLDER_WAIT_ATTEMPTS:
+            time.sleep(FOLDER_WAIT_SECONDS)
+    raise AppError(f"jellyfin did not create library {target.name}")
 
 
 def _remove_recorded(item_id: str, by_id: dict[str, dict], result: SyncResult) -> None:
@@ -259,6 +271,13 @@ def needs_sync(library_ids: set[int], video_user_ids: set[int]) -> bool:
     return False
 
 
+def _requeue(library_ids: set[int], video_user_ids: set[int]) -> None:
+    for library_id in library_ids:
+        audit.mark_library_dirty(library_id)
+    for user_id in video_user_ids:
+        audit.mark_video_dirty(user_id)
+
+
 def refresh(library_ids: set[int], video_user_ids: set[int]) -> int:
     if not enabled():
         return 0
@@ -272,12 +291,25 @@ def refresh(library_ids: set[int], video_user_ids: set[int]) -> int:
         if user and user.jellyfin_video_id:
             item_ids.add(user.jellyfin_video_id)
     count = 0
+    fallback_needed = False
     for item_id in item_ids:
         try:
             _call("POST", f"/Items/{item_id}/Refresh", params=REFRESH_PARAMS)
             count += 1
+        except AppError as e:
+            log.warning("jellyfin item refresh failed for %s, falling back to full refresh: %s", item_id, e)
+            fallback_needed = True
         except Exception as e:
             log.warning("jellyfin refresh failed for %s: %s", item_id, e)
+            _requeue(library_ids, video_user_ids)
+            return count
+    if fallback_needed:
+        try:
+            _call("POST", "/Library/Refresh")
+            count += 1
+        except Exception as e:
+            log.warning("jellyfin full refresh fallback failed: %s", e)
+            _requeue(library_ids, video_user_ids)
     return count
 
 
@@ -296,7 +328,12 @@ def set_password(user: User, new_password: str) -> None:
     account = next((a for a in _accounts() if a["Id"] == user.jellyfin_id), None) if user and user.jellyfin_id else None
     if account is None or account["Policy"].get("IsAdministrator"):
         raise AppError("no jellyfin account to update")
-    _call("POST", "/Users/Password", params={"userId": account["Id"]}, json={"CurrentPw": "", "NewPw": new_password})
+    params = {"userId": account["Id"]}
+    try:
+        _call("POST", "/Users/Password", params=params, json={"CurrentPw": "", "NewPw": new_password})
+    except AppError:
+        _call("POST", "/Users/Password", params=params, json={"ResetPassword": True})
+        _call("POST", "/Users/Password", params=params, json={"CurrentPw": "", "NewPw": new_password})
 
 
 def reset_password(user: User) -> str:

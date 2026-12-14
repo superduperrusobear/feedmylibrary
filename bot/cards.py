@@ -57,7 +57,8 @@ async def new_card(bot: Bot, message: Message, user: User, url: str, fields: dic
 
 
 async def do_save(bot: Bot, user: User, job: Job, reviewed: bool = False) -> None:
-    jobs.set_status(job, jobs.SAVING)
+    if not jobs.claim_saving(job, reviewed):
+        return
     await render(bot, job, views.SAVING, buttons=False)
     try:
         path = await asyncio.to_thread(accounts.save_song, user, job, reviewed)

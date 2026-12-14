@@ -9,7 +9,7 @@ from bot import buttons, cards, commands, jellyfin, videos, views
 from core import jellyfin as core_jellyfin
 from core import layout
 from core import videos as core_videos
-from database import audit, db
+from database import audit, db, jobs
 
 REQUIRED_TOOLS = ("ffmpeg", "ffprobe", "deno")
 
@@ -69,6 +69,7 @@ def run() -> None:
     if broken:
         raise SystemExit("storage is not usable:\n  " + "\n  ".join(broken))
     db.init()
+    jobs.reset_stuck()
     created = layout.repair()
     for name, path in layout.mapping():
         log.info("%-16s %s", name, path)

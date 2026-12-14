@@ -99,6 +99,23 @@ def set_status(job: Job, status: str, error: str | None = None) -> None:
     _update(job.id, status=status, error=error)
 
 
+def claim_saving(job: Job, reviewed: bool = False) -> bool:
+    allowed = (REVIEW,) if reviewed else OPEN
+    with db.connect() as conn:
+        cur = conn.execute(
+            f"UPDATE jobs SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ({db.placeholders(allowed)})",
+            (SAVING, job.id, *allowed),
+        )
+        if cur.rowcount:
+            job.status = SAVING
+            return True
+        return False
+
+
+def reset_stuck() -> None:
+    db.execute("UPDATE jobs SET status = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE status = ?", FAILED, "interrupted", SAVING)
+
+
 def set_message(job: Job, message_id: int) -> None:
     job.message_id = message_id
     _update(job.id, message_id=message_id)

@@ -39,6 +39,12 @@ async def sync_if_changed(bot: Bot) -> None:
     )
     if should_sync:
         audit.changed.clear()
-        await sync(bot)
+        if await sync(bot) is None:
+            audit.changed.set()
+            for library_id in lib_ids:
+                audit.mark_library_dirty(library_id)
+            for user_id in video_user_ids:
+                audit.mark_video_dirty(user_id)
+            return
     if lib_ids or video_user_ids:
         await asyncio.to_thread(jellyfin.refresh, lib_ids, video_user_ids)
