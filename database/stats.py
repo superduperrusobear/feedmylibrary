@@ -15,7 +15,8 @@ def server() -> dict:
             "(SELECT COUNT(*) FROM libraries WHERE deleted_at IS NULL) AS libraries, "
             "(SELECT COUNT(*) FROM jobs WHERE status = 'saved') AS songs, "
             f"(SELECT COUNT(*) FROM jobs j WHERE {DOWNLOADED}) AS downloads, "
-            "(SELECT COALESCE(SUM(size), 0) FROM jobs WHERE status = 'saved') AS storage, "
+            "(SELECT COALESCE(SUM(size), 0) FROM jobs WHERE status = 'saved') "
+            "+ (SELECT COALESCE(SUM(size), 0) FROM videos WHERE status = 'stored') AS storage, "
             f"(SELECT COUNT(*) FROM users WHERE limit_count IS NOT NULL AND {ACTIVE_SQL}) AS limited, "
             "(SELECT name FROM users WHERE role = 'admin' ORDER BY id LIMIT 1) AS admin"
         )

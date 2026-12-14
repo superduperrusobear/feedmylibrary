@@ -4,9 +4,9 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
 from core.accounts import window_label
-from core.videos import lease_label
 from core.models import Track
 from core.storage import human_size
+from core.videos import lease_label
 from database import db
 from database.users import User
 from database.videos import Video
@@ -28,10 +28,8 @@ CLOSED = "closed"
 EMPTY = "-"
 ALLOW = "allow"
 DENY = "deny"
-REQUEST_ACTIONS = (ALLOW, DENY)
 APPROVE = "approve"
 REJECT = "reject"
-REVIEW_ACTIONS = (APPROVE, REJECT)
 PICK_AUDIO = "audio"
 PICK_VIDEO = "video"
 VIDEO_OPEN = "vopen"
@@ -47,10 +45,10 @@ MENU = [
     ("s", "save card"),
     ("l", "lookup again"),
     ("c", "cancel card"),
-    ("ls", "songs, stats, libs"),
+    ("ls", "songs"),
     ("ss", "server stats"),
     ("v", "your videos"),
-    ("jf", "jellyfin login"),
+    ("u", "account & jellyfin"),
     ("lib", "libraries"),
 ]
 
@@ -62,13 +60,13 @@ USAGE = [
     ("/c", "cancel"),
     ("/d <id>", "delete song"),
     ("/ls", "recent songs"),
-    ("/ls stats", "your usage"),
-    ("/ls libs", "libraries"),
     ("/ls <lib>", "songs in a library"),
     ("/v", "your videos"),
-    ("/jf", "jellyfin login"),
-    ("/jf reset", "new jellyfin password"),
+    ("/u", "your account, stats & jellyfin"),
+    ("/u pass <new>", "change jellyfin password"),
+    ("/u reset", "random jellyfin password"),
     ("/ss", "server stats"),
+    ("/lib", "libraries"),
     ("/lib <name>", "members"),
     ("/lib <name> new", "create, private"),
     ("/lib <name> new public", "create, public"),
@@ -83,7 +81,9 @@ USAGE = [
 ADMIN_USAGE = [
     ("/i", "invite link, basic"),
     ("/i priv", "invite link, privileged"),
-    ("/ls users", "users"),
+    ("/u", "users"),
+    ("/u me", "your own details"),
+    ("/u sync", "sync and scan jellyfin now"),
     ("/u <id>", "user details"),
     ("/u <id> halt", "halt indefinitely"),
     ("/u <id> halt 15d", "halt once for 15 days"),
@@ -95,6 +95,7 @@ ADMIN_USAGE = [
     ("/u <id> no limit", "remove limit"),
     ("/u <id> basic", "make basic"),
     ("/u <id> priv", "make privileged"),
+    ("/u <id> reset", "reset user's jellyfin password"),
     ("/u <id> purge", "delete user and files"),
     ("/u <id> video", "allow video"),
     ("/u <id> no video", "remove video"),
@@ -106,13 +107,7 @@ ADMIN_USAGE = [
     ("/u <id> video lease default", "use the default lease"),
     ("/lease 4h", "default lease"),
     ("/lease no", "default: send only"),
-    ("/jf sync", "sync jellyfin now"),
-    ("/jf accounts", "jellyfin accounts and links"),
-    ("/jf link <id> <jellyfin id>", "manage an existing account"),
-    ("/jf unlink <id>", "stop managing it"),
     ("/paths", "where everything is stored"),
-    ("/formats mp3", "also keep mp3 copies"),
-    ("/formats no", "native files only"),
     ("/max 250M", "review larger downloads"),
     ("/max no", "no review"),
     ("/pm <text>", "message everyone"),
@@ -255,26 +250,32 @@ def users_text(rows: list[dict]) -> dict:
     )
 
 
-def user_text(row: dict) -> dict:
-    return _html(
-        _mono(
-            _pairs(
-                [
-                    ("id", str(row["id"])),
-                    ("name", row["name"]),
-                    ("role", row["role"]),
-                    ("state", _state(row)),
-                    ("storage", _storage(row)),
-                    ("limit", _limit(row)),
-                    ("video", _video_access(row)),
-                    ("downloads", str(row["downloads"])),
-                    ("deleted", str(row["deleted"])),
-                    ("failed", str(row["failed"])),
-                    ("last", _time(row["last_active"])),
-                ]
-            )
-        )
-    )
+def _jellyfin_status(row: dict, url: str) -> str:
+    if row["role"] == "admin":
+        return url or EMPTY
+    suffix = row["name"] if row.get("jellyfin_id") else ("purged" if row["purged_at"] else "pending")
+    return f"{url} ({suffix})" if url else suffix
+
+
+def user_text(row: dict, jellyfin_url: str = "") -> dict:
+    rows = [
+        ("id", str(row["id"])),
+        ("name", row["name"]),
+        ("role", row["role"]),
+        ("state", _state(row)),
+        ("storage", _storage(row)),
+        ("limit", _limit(row)),
+        ("video", _video_access(row)),
+    ]
+    if jellyfin_url:
+        rows.append(("jellyfin", _jellyfin_status(row, jellyfin_url)))
+    rows += [
+        ("downloads", str(row["downloads"])),
+        ("deleted", str(row["deleted"])),
+        ("failed", str(row["failed"])),
+        ("last", _time(row["last_active"])),
+    ]
+    return _html(_mono(_pairs(rows)))
 
 
 def log_text(rows: list[dict]) -> dict:
@@ -378,11 +379,10 @@ def server_text(stats: dict, max_size: int | None, lease: int, jellyfin: bool) -
 
 def jellyfin_login(url: str, name: str, password: str) -> dict:
     rows = [("url", url or EMPTY), ("user", name)]
-    return _html(f"<b>jellyfin</b>\n{_mono(_pairs(rows))}\npassword <code>{escape(password)}</code>")
-
-
-def jellyfin_info(url: str, name: str) -> dict:
-    return _html(f"<b>jellyfin</b>\n{_mono(_pairs([('url', url or EMPTY), ('user', name)]))}")
+    return _html(
+        f"<b>jellyfin</b>\n{_mono(_pairs(rows))}\npassword <code>{escape(password)}</code>\n"
+        f"change anytime: <code>/u pass &lt;new&gt;</code>"
+    )
 
 
 def jellyfin_synced(result) -> dict:
@@ -395,13 +395,6 @@ def jellyfin_synced(result) -> dict:
     ]
     conflicts = "".join(f"\n⚠ {escape(conflict)}" for conflict in result.conflicts)
     return _html(f"<b>jellyfin synced</b>\n{_mono(_pairs(rows))}{conflicts}")
-
-
-def jellyfin_accounts(rows: list[dict]) -> dict:
-    if not rows:
-        return done("no jellyfin accounts")
-    table = [[r["name"], "admin" if r["admin"] else "user", r["linked"] or EMPTY, r["id"]] for r in rows]
-    return _html(_mono(_columns(["NAME", "TYPE", "BOT USER", "JELLYFIN ID"], table)))
 
 
 def paths_text(rows: list[tuple[str, str]], problems: list[str]) -> dict:

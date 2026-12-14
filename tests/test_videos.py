@@ -5,7 +5,7 @@ import pytest
 import config
 from core import accounts, downloader, probe, videos
 from core.errors import AppError
-from database import db, jobs, settings, users
+from database import db, jobs, settings, stats, users
 from database import videos as video_rows
 from database.users import PRIVILEGED
 
@@ -42,6 +42,7 @@ def test_default_lease_and_storage(admin, pal, fake_download):
     assert Path(video.path).parent == config.VIDEO_ROOT / "pal"
     assert video.expires_at > db.now()
     assert accounts.used_bytes(pal.id) == 1000
+    assert stats.server()["storage"] == 1000
     assert videos.default_lease() == 4 * 3600
 
 
@@ -68,6 +69,24 @@ def test_video_limit_and_shared_quota(admin, pal, fake_download):
     accounts.set_quota(admin, pal, "900")
     with pytest.raises(AppError, match="quota exceeded"):
         videos.fetch(pal, "u")
+
+
+def test_actual_downloaded_size_enforces_quota(admin, pal, monkeypatch):
+    videos.set_access(admin, pal, False, [])
+    accounts.set_quota(admin, pal, "900")
+    monkeypatch.setattr(probe, "probe", lambda url, fmt=None: {"id": "abc", "title": "Clip"})
+    staged = []
+
+    def download_video(url, dest_dir):
+        path = dest_dir / "abc.mp4"
+        path.write_bytes(b"x" * 1000)
+        staged.append(path)
+        return path
+
+    monkeypatch.setattr(downloader, "download_video", download_video)
+    with pytest.raises(AppError, match="quota exceeded"):
+        videos.fetch(pal, "u")
+    assert not staged[0].exists()
 
 
 def test_sweep_expires(admin, pal, fake_download):

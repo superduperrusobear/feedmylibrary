@@ -6,10 +6,10 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Mess
 
 import config
 from bot import buttons, cards, commands, jellyfin, videos, views
-from bot.auth import registered
+from core import jellyfin as core_jellyfin
 from core import layout
 from core import videos as core_videos
-from database import db
+from database import audit, db
 
 REQUIRED_TOOLS = ("ffmpeg", "ffprobe", "deno")
 
@@ -21,19 +21,15 @@ COMMANDS = {
     ("cancel", "c"): commands.on_cancel,
     ("delete", "d"): commands.on_delete,
     ("ls", "list"): commands.on_ls,
-    ("ss", "serverstatistics", "server"): commands.on_server,
+    ("ss", "server"): commands.on_server,
     ("lib", "libs", "library"): commands.on_lib,
-    ("sub",): commands.on_sub,
-    ("unsub",): commands.on_unsub,
     ("invite", "i"): commands.on_invite,
     ("user", "users", "u"): commands.on_user,
     ("max", "m"): commands.on_max,
     ("pm",): commands.on_pm,
     ("lease",): commands.on_lease,
     ("v", "videos"): videos.on_videos,
-    ("jf", "jellyfin"): registered(jellyfin.on_jellyfin),
     ("paths",): commands.on_paths,
-    ("formats",): commands.on_formats,
     ("log",): commands.on_log,
 }
 PM_CAPTION = r"^/pm(\s|$)"
@@ -50,7 +46,11 @@ async def _maintain_forever(app: Application) -> None:
                 log.info("expired %s videos", removed)
         except Exception:
             log.exception("video sweep failed")
+        audit.changed.clear()
+        lib_ids, video_user_ids = audit.take_dirty()
         await jellyfin.sync(app.bot)
+        if lib_ids or video_user_ids:
+            await asyncio.to_thread(core_jellyfin.refresh, lib_ids, video_user_ids)
         await asyncio.sleep(SWEEP_SECONDS)
 
 

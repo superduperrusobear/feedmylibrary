@@ -1,11 +1,14 @@
+import asyncio
 import itertools
 
 import pytest
 
 import config
-from core import accounts, jellyfin, videos
+from bot import jellyfin as bot_jellyfin
+from core import accounts, jellyfin, pipeline, storage, videos
 from core.errors import AppError
-from database import libraries, users
+from core.models import Track
+from database import audit, jobs, libraries, users
 from database.users import BASIC, PRIVILEGED
 
 PROVIDERS = {"AuthenticationProviderId": "default-auth", "PasswordResetProviderId": "default-reset"}
@@ -17,14 +20,21 @@ class FakeJellyfin:
         self.users = {}
         self.folders = {}
         self.passwords = {}
+        self.refreshed = []
+        self.full_refreshes = 0
 
     def add_user(self, name, admin=False):
         user_id = f"u{next(self.ids)}"
-        self.users[user_id] = {"Id": user_id, "Name": name, "Policy": {**PROVIDERS, "IsAdministrator": admin, "EnableAllFolders": True, "EnabledFolders": [], "IsDisabled": False}}
+        self.users[user_id] = {
+            "Id": user_id,
+            "Name": name,
+            "Policy": {**PROVIDERS, "IsAdministrator": admin, "EnableAllFolders": True, "EnabledFolders": [], "IsDisabled": False},
+        }
         return self.users[user_id]
 
     def add_folder(self, name, collection, path):
         self.folders[name] = {"Name": name, "ItemId": f"f{next(self.ids)}", "CollectionType": collection, "Locations": [path]}
+        return self.folders[name]
 
     def __call__(self, method, path, params=None, json=None):
         if (method, path) == ("GET", "/Users"):
@@ -51,6 +61,12 @@ class FakeJellyfin:
         if (method, path) == ("DELETE", "/Library/VirtualFolders"):
             del self.folders[params["name"]]
             return None
+        if method == "POST" and path.startswith("/Items/") and path.endswith("/Refresh"):
+            self.refreshed.append(path.split("/")[2])
+            return None
+        if (method, path) == ("POST", "/Library/Refresh"):
+            self.full_refreshes += 1
+            return None
         raise AssertionError(f"unexpected {method} {path}")
 
     def policy(self, name):
@@ -58,6 +74,14 @@ class FakeJellyfin:
 
     def folder_id(self, name):
         return self.folders[name]["ItemId"]
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, **kwargs):
+        self.sent.append((chat_id, kwargs))
 
 
 @pytest.fixture
@@ -145,9 +169,10 @@ def test_leaves_unmanaged_things_alone(admin, fake):
     fake.add_folder("Movies", "movies", "/media/movies")
     owner = fake.add_user("pal", admin=True)
     _member(admin, 2, "pal", BASIC)
-    jellyfin.sync()
+    result = jellyfin.sync()
     assert "Movies" in fake.folders
     assert owner["Policy"]["IsAdministrator"] is True and owner["Policy"]["EnableAllFolders"] is True
+    assert any("jellyfin admin" in c for c in result.conflicts)
     assert all(u["Name"] != "boss" for u in fake.users.values())
 
 
@@ -160,7 +185,16 @@ def test_unrecorded_library_under_music_path_survives(admin, fake):
         assert result.libraries_removed == 0
 
 
-def test_same_name_library_is_not_adopted_or_removed(admin, fake):
+def test_auto_adopts_library_at_bot_path(admin, fake):
+    existing = fake.add_folder("pal", "music", "/media/music/pal")
+    pal = _member(admin, 2, "pal", BASIC)
+    result = jellyfin.sync()
+    assert result.conflicts == []
+    assert libraries.by_name("pal").jellyfin_id == existing["ItemId"]
+    assert fake.policy("pal")["EnabledFolders"] == [existing["ItemId"]]
+
+
+def test_same_name_library_at_other_path_is_not_adopted_or_removed(admin, fake):
     fake.add_folder("mix", "music", "/media/music/someone-elses")
     original = fake.folder_id("mix")
     accounts.create_library(admin, "mix", "public")
@@ -209,13 +243,17 @@ def test_video_library_removed_by_recorded_id(admin, fake):
     assert users.get(pal.id).jellyfin_video_id is None
 
 
-def test_reset_password(admin, fake):
+def test_reset_and_set_password(admin, fake):
     pal = _member(admin, 2, "pal", BASIC)
-    jellyfin.sync()
-    secret = jellyfin.reset_password(users.get(pal.id))
+    jellyfin.set_password(pal, "my-secret-pass")
     account = next(u for u in fake.users.values() if u["Name"] == "pal")
+    assert fake.passwords[account["Id"]] == "my-secret-pass"
+    assert account["Policy"]["EnableUserPreferenceAccess"] is True
+    secret = jellyfin.reset_password(users.get(pal.id))
     assert fake.passwords[account["Id"]] == secret
-    with pytest.raises(AppError, match="no jellyfin account"):
+    with pytest.raises(AppError, match="at least 4 characters"):
+        jellyfin.set_password(users.get(pal.id), "123")
+    with pytest.raises(AppError, match="admin manages"):
         jellyfin.reset_password(admin)
 
 
@@ -226,53 +264,14 @@ def test_default_library_stays_on_empty(admin, fake):
     assert libraries.default_for(admin.id) is not None
 
 
-def test_same_name_account_is_left_untouched(admin, fake):
-    existing = fake.add_user("pal")
-    before = dict(existing["Policy"])
-    pal = _member(admin, 2, "pal", BASIC)
-    result = jellyfin.sync()
-    assert result.created == []
-    assert any("account pal already exists" in conflict for conflict in result.conflicts)
-    assert existing["Policy"] == before
-    assert users.get(pal.id).jellyfin_id is None
-    assert [u["Name"] for u in fake.users.values()].count("pal") == 1
-    accounts.halt(admin, pal)
-    jellyfin.sync()
-    assert existing["Policy"] == before
-    accounts.purge(admin, pal)
-    jellyfin.sync()
-    assert existing["Id"] in fake.users
-
-
-def test_explicit_link_manages_the_account(admin, fake):
+def test_auto_adopts_non_admin_same_name_account(admin, fake):
     existing = fake.add_user("pal")
     pal = _member(admin, 2, "pal", BASIC)
-    jellyfin.link(admin, users.get(pal.id), existing["Id"])
     result = jellyfin.sync()
     assert result.conflicts == [] and result.created == []
     assert users.get(pal.id).jellyfin_id == existing["Id"]
     assert existing["Policy"]["EnableAllFolders"] is False
     assert existing["Policy"]["EnabledFolders"] == [fake.folder_id("pal")]
-    jellyfin.unlink(admin, users.get(pal.id))
-    fake.users[existing["Id"]]["Policy"]["EnableAllFolders"] = True
-    jellyfin.sync()
-    assert existing["Policy"]["EnableAllFolders"] is True
-
-
-def test_link_refuses_admins_and_double_links(admin, fake):
-    boss_account = fake.add_user("owner", admin=True)
-    other = fake.add_user("other")
-    pal = _member(admin, 2, "pal", BASIC)
-    kid = _member(admin, 3, "kid", BASIC)
-    with pytest.raises(AppError, match="cannot link a jellyfin administrator"):
-        jellyfin.link(admin, users.get(pal.id), boss_account["Id"])
-    jellyfin.link(admin, users.get(pal.id), other["Id"])
-    with pytest.raises(AppError, match="already linked"):
-        jellyfin.link(admin, users.get(kid.id), other["Id"])
-    with pytest.raises(AppError, match="insufficient permissions"):
-        jellyfin.link(users.get(pal.id), users.get(kid.id), other["Id"])
-    with pytest.raises(AppError, match="no jellyfin account"):
-        jellyfin.link(admin, users.get(kid.id), "missing")
 
 
 def test_follows_stored_id_after_rename(admin, fake):
@@ -320,8 +319,50 @@ def test_failed_library_does_not_stop_account_sync(admin, fake, monkeypatch):
 
 
 def test_purged_user_hidden_from_list(admin, fake):
-    from database import jobs
     pal = _member(admin, 2, "pal", BASIC)
     accounts.purge(admin, pal)
     assert [row["name"] for row in jobs.stats()] == ["boss"]
     assert jobs.stats(pal.id)[0]["purged_at"] is not None
+
+
+def test_save_and_delete_trigger_library_refresh(admin, fake, monkeypatch):
+    pal = _member(admin, 2, "pal", BASIC)
+    home = libraries.default_for(pal.id)
+    track = Track(source_url="u", artist="Artist", album="Album", title="Hit")
+
+    def fake_save(t, lib_name):
+        dest = storage.target(storage.library_root(config.LIBRARY_ROOT, lib_name), t, ".opus")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"audio")
+        return dest
+
+    monkeypatch.setattr(pipeline, "save", fake_save)
+    job = jobs.create(pal.id, home.id, 1, track)
+    accounts.save_song(pal, job)
+
+    bot = FakeBot()
+    asyncio.run(bot_jellyfin.sync_if_changed(bot))
+    folder_id = fake.folder_id("pal")
+    assert folder_id in fake.refreshed
+    assert fake.policy("pal")["EnabledFolders"] == [folder_id]
+
+    fake.refreshed.clear()
+    accounts.delete_song(pal, job)
+    asyncio.run(bot_jellyfin.sync_if_changed(bot))
+    assert fake.refreshed == [folder_id]
+
+
+def test_unrelated_audit_does_not_trigger_sync(admin, fake):
+    pal = _member(admin, 2, "pal", BASIC)
+    jellyfin.sync()
+    audit.changed.clear()
+    audit.take_dirty()
+    accounts.set_quota(admin, pal, "500M")
+    accounts.set_limit(admin, pal, "10 1d")
+    accounts.create_invite(admin, BASIC, 7)
+    assert not audit.changed.is_set()
+
+
+def test_manual_sync_runs_full_refresh(admin, fake):
+    jellyfin.sync(refresh=True)
+    assert fake.full_refreshes == 1

@@ -107,8 +107,7 @@ def set_message(job: Job, message_id: int) -> None:
 def set_saved(job: Job, paths: list[Path]) -> None:
     job.status, job.paths = SAVED, [str(p) for p in paths]
     size = sum(p.stat().st_size for p in paths if p.exists())
-    _update(job.id, status=SAVED, paths=json.dumps(job.paths), size=size, error=None)
-    db.execute("UPDATE jobs SET saved_at = CURRENT_TIMESTAMP WHERE id = ?", job.id)
+    _update(job.id, status=SAVED, paths=json.dumps(job.paths), size=size, error=None, saved_at=db.now())
 
 
 def downloads_since(user_id: int, since: str) -> int:
@@ -138,7 +137,7 @@ def stats(user_id: int | None = None) -> list[dict]:
     params = (user_id,) if user_id else ()
     rows = db.many(
         f"SELECT u.id, u.name, u.role, u.revoked_at, u.halted_until, u.purged_at, u.quota_bytes, u.limit_count, u.limit_seconds, "
-        f"u.video_enabled, u.video_max_bytes, u.video_lease_seconds, "
+        f"u.video_enabled, u.video_max_bytes, u.video_lease_seconds, u.jellyfin_id, "
         f"COALESCE(SUM(CASE WHEN j.status = '{SAVED}' THEN j.size END), 0) "
         f"+ (SELECT COALESCE(SUM(v.size), 0) FROM videos v WHERE v.user_id = u.id AND v.status = 'stored') AS used_bytes, "
         f"COUNT(CASE WHEN j.status IN ('{SAVED}', '{DELETED}') THEN 1 END) AS downloads, "

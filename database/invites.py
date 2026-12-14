@@ -1,24 +1,20 @@
 import hashlib
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
 
 from database import db
 
 TOKEN_BYTES = 9
+SECONDS_PER_DAY = 86400
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.strip().encode()).hexdigest()
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def create(role: str, created_by: int, days: int) -> tuple[str, str]:
     token = secrets.token_urlsafe(TOKEN_BYTES)
-    expires_at = (_now() + timedelta(days=days)).strftime(db.TIME_FORMAT)
+    expires_at = db.ahead(days * SECONDS_PER_DAY)
     db.execute(
         "INSERT INTO invites (token_hash, role, created_by, expires_at) VALUES (?, ?, ?, ?)",
         _hash(token),
@@ -33,7 +29,7 @@ def find_valid(token: str) -> sqlite3.Row | None:
     return db.one(
         "SELECT id, role FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?",
         _hash(token),
-        _now().strftime(db.TIME_FORMAT),
+        db.now(),
     )
 
 

@@ -15,11 +15,7 @@ from database.users import User
 PICKS = "picks"
 NEXT_PICK = "next_pick"
 SEND_TIMEOUT = 600
-UPLOAD_LIMIT = "50M"
-
-
-def upload_limit() -> int:
-    return storage.parse_size(UPLOAD_LIMIT) or 0
+UPLOAD_LIMIT = 50 * 1024 * 1024
 
 
 async def offer_choice(message: Message, context: ContextTypes.DEFAULT_TYPE, url: str, fields: dict[str, str]) -> None:
@@ -34,8 +30,8 @@ def take_pick(context: ContextTypes.DEFAULT_TYPE, key: int) -> tuple[str, dict[s
 
 
 async def send_file(bot: Bot, chat_id: int, path: Path, title: str) -> None:
-    if path.stat().st_size > upload_limit():
-        raise AppError(f"too large for telegram, max {UPLOAD_LIMIT}")
+    if path.stat().st_size > UPLOAD_LIMIT:
+        raise AppError(f"too large for telegram, max {storage.human_size(UPLOAD_LIMIT)}")
     with path.open("rb") as file:
         await bot.send_video(
             chat_id,

@@ -1,14 +1,15 @@
 # Jellyfin integration
 
-The bot keeps a Jellyfin server in step with its own users and libraries. Every bot user gets a Jellyfin account, and each account can see exactly the libraries that user can see in the bot.
+The bot keeps a Jellyfin server in step with its own users, libraries, and saved media automatically. Every bot user gets a Jellyfin account, and each account can see exactly the libraries that user can see in the bot.
 
 ## What gets synced
 
 | Bot | Jellyfin |
 |---|---|
 | Library `mix` | Music library `mix` at `/media/music/mix` |
-| User with video access | Home videos library `<user> videos` at `JELLYFIN_VIDEO_PATH/<user>` |
-| New user (`/start <invite>`) | Account with the same name and a random password, sent to the user once in Telegram. The Jellyfin user id is stored against the bot user |
+| User with video access | Home videos library `<user> videos` at `/media/videos/<user>` |
+| Song or video saved/deleted/expired | Triggers an immediate Jellyfin scan on that library |
+| New user (`/start <invite>`) | Account with the same name and a random password, sent to the user once in Telegram |
 | Owner, pusher or subscriber of a library | That library is enabled in the account's access list |
 | `/lib <name> kick <id>` | Nothing; kick only stops pushing, the user still listens |
 | Unsubscribed, `/lib <name> remove <id>`, library deleted | Access removed, library removed |
@@ -16,31 +17,15 @@ The bot keeps a Jellyfin server in step with its own users and libraries. Every 
 | `/u <id> no halt` | Account enabled |
 | `/u <id> purge` | Account deleted |
 
-Sync runs at startup, after every command that changes something, and every 5 minutes. It is idempotent: it compares what Jellyfin has with what the bot expects and only changes the difference. If Jellyfin is down, the bot keeps working and catches up on the next sync.
+Sync runs at startup, immediately after membership/user/library changes, and every 5 minutes. Saving or deleting a song/video immediately triggers a Jellyfin library scan (`POST /Items/{id}/Refresh`) so new files show up right away even on network or Docker mounts where real-time monitoring does not fire. If Jellyfin is down, the bot keeps working and catches up on the next sync.
 
-## Ownership
+## Automatic adoption and safety
 
-The bot only ever changes Jellyfin accounts and libraries whose ids it has recorded.
-
-| Thing | Recorded in | How it gets recorded |
-|---|---|---|
-| A user's account | `users.jellyfin_id` | The bot created the account, or the admin ran `/jf link` |
-| A music library | `libraries.jellyfin_id` | The bot created the library |
-| A user's video library | `users.jellyfin_video_id` | The bot created the library |
-
-What follows from that:
-
-- An existing Jellyfin account whose name matches a bot user is left untouched. No duplicate is created, and `/jf sync` reports the clash. The admin can take it over with `/jf link <bot user id> <jellyfin user id>`; `/jf accounts` lists the ids.
-- An existing Jellyfin library whose name matches a bot library is left untouched and reported. The bot library is not added to Jellyfin until the clash is resolved.
-- Libraries are only removed by their recorded id, so libraries you made yourself survive every sync, whatever folder they point at. A bot library renamed in Jellyfin is still recognised and still removed when deleted in the bot.
-- Jellyfin administrator accounts are never changed or linked. The bot admin is expected to use their own Jellyfin admin account.
-- `/jf unlink <bot user id>` stops managing an account and leaves it exactly as it is.
-
-Managed accounts have `EnableAllFolders` off, content deletion off, and are never administrators; the bot's `privileged` role does not make anyone a Jellyfin admin.
-
-New accounts are locked down before the login is sent. Jellyfin gives new accounts access to every library by default, so the bot sets the access list right after creating the account, and if that fails it deletes the account again. The next sync retries; the invite is not used up a second time and no duplicate account is made.
-
-Accounts are only ever found by their recorded id, never by name.
+- **Bot-path libraries are adopted automatically:** if a Jellyfin library already points to the bot's folder (e.g. `/media/music/mix`), its Jellyfin id is recorded automatically so users immediately keep access.
+- **Unrelated libraries are never touched:** libraries you created yourself pointing elsewhere (e.g. `/media/movies` or `/media/music/handmade`) are never modified or removed.
+- **Non-admin same-name accounts are adopted automatically:** if a non-admin Jellyfin account already matches a bot user's name, its id is recorded and its folder access is kept in sync.
+- **Jellyfin administrators are never touched:** accounts with `IsAdministrator` are always left alone. The bot admin uses their own Jellyfin admin account.
+- **New accounts are locked down before login is sent:** `EnableAllFolders` and `EnableContentDeletion` are turned off immediately; if lockdown fails, the account is deleted and retried on the next sync.
 
 ## Setup with Docker
 
@@ -53,7 +38,6 @@ Everything lives in one host folder:
 ```
 /mnt/cloudstack/media/music/<library>/<Artist>/<Album>/<Song>
 /mnt/cloudstack/media/videos/<user>/<Video>
-/mnt/cloudstack/media/.versions/...
 ```
 
 In `.env`:
@@ -64,7 +48,7 @@ MEDIA_DIR=/mnt/cloudstack/media
 
 `compose.yaml` mounts that folder at `/media` in both the bot and Jellyfin (read-only for Jellyfin), so a file the bot writes at `/media/music/mix/...` is the same path to Jellyfin. Nothing else needs setting.
 
-If your Jellyfin container mounts the folder somewhere else, set `JELLYFIN_MEDIA_PATH` to that path, for example `JELLYFIN_MEDIA_PATH=/data/media`. `JELLYFIN_MUSIC_PATH` and `JELLYFIN_VIDEO_PATH` exist for unusual layouts and override everything.
+If your Jellyfin container mounts the folder somewhere else, set `JELLYFIN_MEDIA_PATH` to that path, for example `JELLYFIN_MEDIA_PATH=/data/media`.
 
 On startup, and on every sync, the bot creates any missing library and video folders before telling Jellyfin about them. `/paths` shows the mapping.
 
@@ -108,18 +92,17 @@ JELLYFIN_API_KEY=<the key>
 docker compose up -d --build bot
 ```
 
-The first sync creates the libraries and an account for every existing user. Each user receives their login in Telegram. Run `/jf sync` as admin to force a sync and see what changed.
+The first sync creates (or adopts) the libraries and an account for every existing user. Each new user receives their login in Telegram and can immediately change their password with `/u pass <new>` or inside Jellyfin. Run `/u sync` as admin anytime to force a sync and full library scan.
 
 ## Commands
 
 | Command | Who | Result |
 |---|---|---|
-| `/jf` | Everyone | Your Jellyfin address and username |
-| `/jf reset` | Everyone | New password, sent to you |
-| `/jf sync` | Admin | Sync now and show what changed, including clashes |
-| `/jf accounts` | Admin | Jellyfin accounts with their ids and the bot user each is linked to |
-| `/jf link <bot user id> <jellyfin user id>` | Admin | Manage an existing non-admin account; its access is locked down to that user's libraries on the next sync |
-| `/jf unlink <bot user id>` | Admin | Stop managing an account and leave it as it is |
+| `/u` | Everyone | Your account, stats and Jellyfin login (`/u me` for admin) |
+| `/u pass <new>` | Everyone | Set your own Jellyfin password (deletes your message for privacy) |
+| `/u reset` | Everyone | New random Jellyfin password, sent to you |
+| `/u sync` | Admin | Sync users/libraries and scan Jellyfin now |
+| `/u <id> reset` | Admin | Reset a user's Jellyfin password |
 
 `/ss` shows `jellyfin on` when the integration is configured.
 
@@ -137,3 +120,5 @@ All calls send `Authorization: MediaBrowser ..., Token="<JELLYFIN_API_KEY>"`.
 | `GET /Library/VirtualFolders` | Find existing libraries and their ids |
 | `POST /Library/VirtualFolders` | Create a library with real-time monitoring |
 | `DELETE /Library/VirtualFolders?name=` | Remove a deleted library |
+| `POST /Items/{id}/Refresh` | Scan a library immediately after saving or deleting media |
+| `POST /Library/Refresh` | Full library scan on manual `/jf sync` |

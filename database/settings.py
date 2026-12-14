@@ -2,7 +2,6 @@ from database import db
 
 MAX_SIZE = "max_size"
 VIDEO_LEASE = "video_lease"
-EXTRA_FORMATS = "extra_formats"
 
 
 def get(key: str) -> str | None:

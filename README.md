@@ -32,7 +32,7 @@ Users with video access get a choice of audio or video when they send a link. Vi
 
 ## Jellyfin
 
-The bot can manage a Jellyfin server: one account per user, one library per bot library, and access that follows subscriptions, pushes, halts and purges. Setup and details: [docs/jellyfin.md](docs/jellyfin.md).
+The bot automatically keeps a Jellyfin server in sync with its users, libraries, access policies, and newly saved or deleted media. Setup and details: [docs/jellyfin.md](docs/jellyfin.md).
 
 ## Commands
 
@@ -49,12 +49,13 @@ Commands read like a shell: `<command> <target> <verb> [value]`, and `no <verb>`
 | `/c` | Cancel the card |
 | `/d <id>` or reply `/d` | Delete a song |
 | `/ls` | Recent songs |
-| `/ls stats` | Your usage |
-| `/ls libs` | Libraries |
 | `/ls <library>` | Songs in a library you can see |
 | `/v` | Your videos |
-| `/jf` / `/jf reset` | Jellyfin address and username, or a new password |
+| `/u` | Your account, usage and Jellyfin login |
+| `/u pass <new>` | Change your Jellyfin password |
+| `/u reset` | Generate a new random Jellyfin password |
 | `/ss` | Server stats: users, libraries, songs, downloads, storage, last download, admin, max size, limited users |
+| `/lib` | Libraries |
 | `/lib <name>` | Members |
 | `/lib <name> new` / `new public` | Create a library |
 | `/lib <name> public` / `private` | Change visibility |
@@ -70,13 +71,15 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | Command | Result |
 |---|---|
 | `/i` / `/i priv` | Invite link for a basic or privileged user. Optional days: `/i priv 30` |
-| `/ls users` or `/u` | All users |
-| `/u <id>` | One user |
+| `/u` | All users (`/u me` for your own details) |
+| `/u sync` | Sync and scan Jellyfin now |
+| `/u <id>` | One user (including Jellyfin status) |
 | `/u <id> halt` / `no halt` | Halt indefinitely or resume; files are kept |
 | `/u <id> halt 15d` | Halt once for 15 days, then access returns on its own |
 | `/u <id> quota 500M` / `no quota` | Storage quota |
 | `/u <id> limit 15 1d` / `no limit` | At most 15 downloads in any rolling window. Windows combine `m h d w`: `30m`, `1d12h`. A trailing `r` is accepted; limits always recur |
 | `/u <id> basic` / `priv` | Change role |
+| `/u <id> reset` | Reset a user's Jellyfin password |
 | `/u <id> purge` | Delete the user, their libraries and every song they added |
 | `/max 250M` / `/max no` | Downloads larger than this wait for admin approval |
 | `/pm <text>` | Message every user. Send a photo with `/pm <text>` as caption to include it |
@@ -85,10 +88,7 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/u <id> video lease 15d` / `lease inf` / `lease default` | Lease for that user's videos |
 | `/u <id> video no lease` | Videos are sent and never kept |
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
-| `/jf sync` | Sync Jellyfin now |
-| `/jf accounts` / `/jf link <id> <jellyfin id>` / `/jf unlink <id>` | List Jellyfin accounts, link an existing one, stop managing one |
 | `/paths` | Where everything is stored, and whether it is writable |
-| `/formats mp3` / `/formats no` | Also keep transcoded copies in `.versions/`, or native files only |
 | `/log [id]` | Audit log |
 
 Errors are one line, e.g. `❌ insufficient permissions`. Full tracebacks go to the log.
@@ -100,21 +100,19 @@ Point the bot at one folder with `MEDIA_DIR` and everything goes inside it:
 ```
 MEDIA_DIR/music/<library>/<Artist>/<Album>/<Song>.<native ext>
 MEDIA_DIR/videos/<user>/<Video> [<id>].mp4
-MEDIA_DIR/.versions/<format>/<library>/<Artist>/<Album>/<Song>.<format>
 ```
 
 On startup the bot checks every folder is writable, exits with a clear message if not, creates any missing library and video folders, and logs where everything is. `/paths` shows the same as admin. Downloads are staged in `.incoming` inside `music/` and `videos/` and moved atomically when complete. New database columns are added automatically.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. It only holds what the bot cannot know on its own; everything else (leases, limits, quotas, extra formats, max size) is set by the admin in Telegram.
+Copy `.env.example` to `.env`. It only holds what the bot cannot know on its own; everything else (leases, limits, quotas, max size) is set by the admin in Telegram.
 
 | Variable | Description |
 |---|---|
 | `TELEGRAM_TOKEN` | Bot token from @BotFather |
 | `ADMIN_TELEGRAM_ID` | Your Telegram ID. Send `/help` to the bot to see it. |
-| `MEDIA_DIR` | The one folder holding `music/`, `videos/` and `.versions/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
-| `LIBRARY_ROOT` / `VIDEO_ROOT` / `VERSIONS_ROOT` | Optional overrides for the folders above |
+| `MEDIA_DIR` | The one folder holding `music/` and `videos/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
 | `DB_PATH` | SQLite database |
 | `USER_AGENT` | MusicBrainz requires a contact URL or email |
 | `JELLYFIN_URL` | How the bot reaches Jellyfin. Leave empty to disable the integration |

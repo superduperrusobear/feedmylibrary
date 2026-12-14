@@ -1,27 +1,22 @@
 import asyncio
 import logging
 
-from telegram import Bot, Update
+from telegram import Bot
 from telegram.error import TelegramError
-from telegram.ext import ContextTypes
 
 import config
 from bot import views
 from core import jellyfin
-from core.errors import AppError
-from database import audit, users
-from database.users import User
-
-ADMIN_WORDS = ("sync", "accounts", "link", "unlink")
+from database import audit
 
 log = logging.getLogger(__name__)
 
 
-async def sync(bot: Bot) -> jellyfin.SyncResult | None:
+async def sync(bot: Bot, *, refresh: bool = False) -> jellyfin.SyncResult | None:
     if not jellyfin.enabled():
         return None
     try:
-        result = await asyncio.to_thread(jellyfin.sync)
+        result = await asyncio.to_thread(jellyfin.sync, refresh)
     except Exception:
         log.exception("jellyfin sync failed")
         return None
@@ -34,44 +29,16 @@ async def sync(bot: Bot) -> jellyfin.SyncResult | None:
 
 
 async def sync_if_changed(bot: Bot) -> None:
-    if audit.changed.is_set():
+    if not jellyfin.enabled():
+        audit.changed.clear()
+        audit.take_dirty()
+        return
+    lib_ids, video_user_ids = audit.take_dirty()
+    should_sync = audit.changed.is_set() or (
+        bool(lib_ids or video_user_ids) and await asyncio.to_thread(jellyfin.needs_sync, lib_ids, video_user_ids)
+    )
+    if should_sync:
         audit.changed.clear()
         await sync(bot)
-
-
-async def on_jellyfin(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
-    if not jellyfin.enabled():
-        raise AppError("jellyfin is not configured")
-    word = context.args[0].lower() if context.args else ""
-    if word == "reset":
-        if user.admin:
-            raise AppError("the admin manages their own jellyfin login")
-        secret = await asyncio.to_thread(jellyfin.reset_password, user)
-        await update.effective_message.reply_text(**views.jellyfin_login(config.JELLYFIN_PUBLIC_URL, user.name, secret))
-        return
-    if word in ADMIN_WORDS and not user.admin:
-        raise AppError("usage: /jf, or /jf reset")
-    if word == "sync":
-        result = await sync(context.bot)
-        if result is None:
-            raise AppError("jellyfin sync failed, see the log")
-        await update.effective_message.reply_text(**views.jellyfin_synced(result))
-        return
-    if word == "accounts":
-        rows = await asyncio.to_thread(jellyfin.accounts)
-        await update.effective_message.reply_text(**views.jellyfin_accounts(rows))
-        return
-    if word == "link":
-        if len(context.args) != 3:
-            raise AppError("usage: /jf link <bot user id> <jellyfin user id>")
-        account = await asyncio.to_thread(jellyfin.link, user, users.find(context.args[1]), context.args[2])
-        await update.effective_message.reply_text(**views.done(f"linked {context.args[1]} to jellyfin {account['Name']}, its access is now managed"))
-        await sync(context.bot)
-        return
-    if word == "unlink":
-        if len(context.args) != 2:
-            raise AppError("usage: /jf unlink <bot user id>")
-        jellyfin.unlink(user, users.find(context.args[1]))
-        await update.effective_message.reply_text(**views.done(f"unlinked {context.args[1]}, the jellyfin account is left as it is"))
-        return
-    await update.effective_message.reply_text(**views.jellyfin_info(config.JELLYFIN_PUBLIC_URL, user.name))
+    if lib_ids or video_user_ids:
+        await asyncio.to_thread(jellyfin.refresh, lib_ids, video_user_ids)

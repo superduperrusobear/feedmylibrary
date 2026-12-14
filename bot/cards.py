@@ -60,7 +60,7 @@ async def do_save(bot: Bot, user: User, job: Job, reviewed: bool = False) -> Non
     jobs.set_status(job, jobs.SAVING)
     await render(bot, job, views.SAVING, buttons=False)
     try:
-        paths = await asyncio.to_thread(accounts.save_song, user, job, reviewed)
+        path = await asyncio.to_thread(accounts.save_song, user, job, reviewed)
     except ReviewRequired:
         jobs.set_status(job, jobs.REVIEW)
         await render(bot, job, views.REVIEW, buttons=False)
@@ -71,9 +71,8 @@ async def do_save(bot: Bot, user: User, job: Job, reviewed: bool = False) -> Non
         jobs.set_status(job, jobs.FAILED, error)
         await render(bot, job, views.FAILED, [("error", error)])
         return
-    location = paths[0].relative_to(config.LIBRARY_ROOT).with_suffix("").as_posix()
-    formats = ", ".join(p.suffix[1:] for p in paths)
-    await render(bot, job, views.SAVED, [("id", str(job.id)), ("path", location), ("formats", formats)], buttons=False)
+    location = path.relative_to(config.LIBRARY_ROOT).with_suffix("").as_posix()
+    await render(bot, job, views.SAVED, [("id", str(job.id)), ("path", location), ("format", path.suffix[1:])], buttons=False)
 
 
 async def do_lookup(bot: Bot, user: User, job: Job) -> None:

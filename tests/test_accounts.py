@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from core import accounts, pipeline, storage
+import config
+from core import accounts, storage
 from core.accounts import ApprovalRequired
 from core.errors import AppError
 from core.models import Track
@@ -19,13 +20,10 @@ def _member(admin, telegram_id, name, role):
 def _saved_song(user, library, title="Song"):
     track = Track(source_url="u", artist="Artist", album="Album", title=title)
     job = jobs.create(user.id, library.id, 1, track)
-    paths = []
-    for root in pipeline.library_roots(library.name)[:2]:
-        path = storage.target(root, track, ".opus")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"x" * 100)
-        paths.append(path)
-    jobs.set_saved(job, paths)
+    path = storage.target(storage.library_root(config.LIBRARY_ROOT, library.name), track, ".opus")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * 100)
+    jobs.set_saved(job, [path])
     return job
 
 
@@ -140,7 +138,7 @@ def test_delete_library(admin):
     assert accounts.delete_library(admin, "mix")[1] == 1
     assert jobs.get(song.id).status == jobs.DELETED
     assert libraries.by_name("mix") is None
-    assert not any(root.exists() for root in pipeline.library_roots("mix"))
+    assert not storage.library_root(config.LIBRARY_ROOT, "mix").exists()
     accounts.create_library(admin, "mix", "public")
 
 
@@ -157,7 +155,7 @@ def test_halt_resume_and_quota(admin):
     _saved_song(pal, home)
     accounts.set_quota(admin, pal, "100")
     job = jobs.create(pal.id, home.id, 1, Track(source_url="u"))
-    with pytest.raises(AppError, match="quota exceeded 200B / 100B used"):
+    with pytest.raises(AppError, match="quota exceeded 100B / 100B used"):
         accounts.save_song(pal, job)
     accounts.set_quota(admin, pal, None)
     assert users.get(pal.id).quota_bytes is None
@@ -172,7 +170,7 @@ def test_purge(admin):
     assert accounts.purge(admin, pal) == 2
     assert not users.get(pal.id).active
     assert all(jobs.get(job.id).status == jobs.DELETED for job in (own, pushed))
-    assert not any(root.exists() for root in pipeline.library_roots("pal"))
+    assert not storage.library_root(config.LIBRARY_ROOT, "pal").exists()
     assert libraries.member_ids(pal.id) == []
 
 
@@ -276,7 +274,7 @@ def test_server_stats(admin):
     _saved_song(pal, libraries.default_for(pal.id), title="Last")
     accounts.set_limit(admin, pal, "5 1d")
     result = stats.server()
-    assert (result["users"], result["songs"], result["downloads"], result["storage"]) == (2, 1, 1, 200)
+    assert (result["users"], result["songs"], result["downloads"], result["storage"]) == (2, 1, 1, 100)
     assert (result["admin"], result["limited"], result["last"]["track"].title, result["last"]["user"]) == ("boss", 1, "Last", "pal")
 
 
@@ -315,13 +313,3 @@ def test_kick_keeps_listening_remove_takes_it(admin):
     assert libraries.member_role(secret.id, pal.id) is None
     with pytest.raises(AppError, match="cannot remove the owner"):
         accounts.remove_member(admin, "secret", admin)
-
-
-def test_extra_formats_setting(admin):
-    assert accounts.extra_formats() == ()
-    assert accounts.set_extra_formats(admin, ["mp3", "m4a"]) == ("mp3", "m4a")
-    assert accounts.extra_formats() == ("mp3", "m4a")
-    with pytest.raises(AppError, match="usage"):
-        accounts.set_extra_formats(admin, ["wav"])
-    accounts.set_extra_formats(admin, [])
-    assert accounts.extra_formats() == ()

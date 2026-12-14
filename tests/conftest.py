@@ -2,15 +2,16 @@ import pytest
 
 import config
 from core import accounts
-from database import db
+from database import audit, db
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
-    monkeypatch.setattr(config, "LIBRARY_ROOT", tmp_path / "library")
-    monkeypatch.setattr(config, "VERSIONS_ROOT", tmp_path / "versions")
+    monkeypatch.setattr(config, "LIBRARY_ROOT", tmp_path / "music")
     monkeypatch.setattr(config, "VIDEO_ROOT", tmp_path / "videos")
+    audit.changed.clear()
+    audit.take_dirty()
     db.init()
     return tmp_path
 

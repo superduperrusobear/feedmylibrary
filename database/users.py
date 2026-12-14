@@ -89,8 +89,11 @@ def by_jellyfin_id(jellyfin_id: str) -> User | None:
     return _one("WHERE jellyfin_id = ?", jellyfin_id)
 
 
-def mark_purged(user: User) -> None:
-    db.execute("UPDATE users SET purged_at = CURRENT_TIMESTAMP WHERE id = ?", user.id)
+def purge(user: User) -> None:
+    db.execute(
+        "UPDATE users SET revoked_at = CURRENT_TIMESTAMP, halted_until = NULL, purged_at = CURRENT_TIMESTAMP WHERE id = ?",
+        user.id,
+    )
 
 
 def revoke(user: User, until: str | None = None) -> None:

@@ -3,19 +3,38 @@ import asyncio
 import pytest
 
 from bot import commands
-from core import accounts
+from core import accounts, jellyfin
 from core.errors import AppError
 from database import users
-from database.users import PRIVILEGED
+from database.users import BASIC, PRIVILEGED
 
 
-class Message:
-    async def reply_text(self, **payload):
+class Chat:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, **payload):
+        self.sent.append(payload)
         return payload
 
 
+class Message:
+    def __init__(self):
+        self.replies = []
+        self.deleted = False
+        self.chat = Chat()
+
+    async def reply_text(self, **payload):
+        self.replies.append(payload)
+        return payload
+
+    async def delete(self):
+        self.deleted = True
+
+
 class Update:
-    effective_message = Message()
+    def __init__(self):
+        self.effective_message = Message()
 
 
 class Context:
@@ -24,7 +43,9 @@ class Context:
 
 
 def _run(handler, user, *args):
-    asyncio.run(handler.__wrapped__(Update(), Context(*args), user))
+    update = Update()
+    asyncio.run(handler.__wrapped__(update, Context(*args), user))
+    return update.effective_message
 
 
 @pytest.mark.parametrize("args", [("boss", "no", "delete"), ("boss", "no", "public"), ("boss", "no", "kick", "1")])
@@ -40,3 +61,23 @@ def test_user_rejects_unsupported_negation(admin, verb):
     with pytest.raises(AppError, match="usage"):
         _run(commands.on_user, admin, str(pal.id), "no", verb)
     assert users.get(pal.id).role == PRIVILEGED and users.get(pal.id).active
+
+
+def test_user_self_service_and_permissions(admin, monkeypatch):
+    token, _ = accounts.create_invite(admin, BASIC, 7)
+    pal = accounts.join(token, 2, "pal")
+
+    msg = _run(commands.on_user, pal)
+    assert "pal" in msg.replies[0]["text"]
+
+    changed = []
+    monkeypatch.setattr(jellyfin, "set_password", lambda u, pw: changed.append((u.id, pw)))
+    msg = _run(commands.on_user, pal, "pass", "newsecret")
+    assert changed == [(pal.id, "newsecret")]
+    assert msg.deleted is True
+    assert "password updated" in msg.chat.sent[0]["text"]
+
+    with pytest.raises(AppError, match="insufficient permissions"):
+        _run(commands.on_user, pal, "sync")
+    with pytest.raises(AppError, match="insufficient permissions"):
+        _run(commands.on_user, pal, str(admin.id))

@@ -1,9 +1,11 @@
+import asyncio
 import logging
 
 from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
+import config
 from bot import jellyfin, notify, views
 from bot.auth import admin_only, current_user, display_name, registered
 from bot.cards import do_cancel, render, run_on_open_job
@@ -18,15 +20,29 @@ SONG_LIMIT = 20
 LOG_LIMIT = 25
 NEGATE = "no"
 OFF_WORDS = ("no", "none", "off")
-STATS_WORDS = ("stats", "me")
-USERS_WORDS = ("users", "user", "u")
-LIBRARIES_WORDS = ("libs", "lib", "library", "libraries")
+PASS_WORDS = ("pass", "password")
 
 log = logging.getLogger(__name__)
 
 
 async def _reply(update: Update, payload: dict) -> None:
     await update.effective_message.reply_text(**payload)
+
+
+async def _delete_and_send(update: Update, payload: dict) -> None:
+    message = update.effective_message
+    try:
+        await message.delete()
+    except (TelegramError, AttributeError):
+        pass
+    if getattr(message, "chat", None):
+        await message.chat.send_message(**payload)
+    else:
+        await message.reply_text(**payload)
+
+
+def _jellyfin_url() -> str:
+    return config.JELLYFIN_PUBLIC_URL if core_jellyfin.enabled() else ""
 
 
 def _split(args: list[str]) -> tuple[bool, str, list[str]]:
@@ -86,47 +102,38 @@ async def on_server(update: Update, context: ContextTypes.DEFAULT_TYPE, user: Us
 
 @registered
 async def on_ls(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
-    target = context.args[0].lower() if context.args else ""
-    if not target:
+    if not context.args:
         await _reply(update, views.songs_text(jobs.songs(libraries.member_ids(user.id), SONG_LIMIT)))
-    elif target in STATS_WORDS:
-        await _reply(update, views.user_text(jobs.stats(user.id)[0]))
-    elif target in USERS_WORDS:
-        if not user.admin:
-            raise AppError(NO_PERMISSION)
-        await _reply(update, views.users_text(jobs.stats()))
-    elif target in LIBRARIES_WORDS:
-        await _reply(update, views.libraries_text(libraries.listing(user.id)))
-    else:
-        library = accounts.visible_library(user, context.args[0])
-        await _reply(update, views.songs_text(jobs.songs([library.id], SONG_LIMIT)))
+        return
+    library = accounts.visible_library(user, context.args[0])
+    await _reply(update, views.songs_text(jobs.songs([library.id], SONG_LIMIT)))
 
 
-async def _lib_new(user: User, name: str, negate: bool, params: list[str]) -> str:
+def _lib_new(user: User, name: str, negate: bool, params: list[str]) -> str:
     library = accounts.create_library(user, name, params[0].lower() if params else "private")
     return f"created {library.name}, {_visibility(library.public)}"
 
 
-async def _lib_delete(user: User, name: str, negate: bool, params: list[str]) -> str:
+def _lib_delete(user: User, name: str, negate: bool, params: list[str]) -> str:
     library, count = accounts.delete_library(user, name)
     return f"{'emptied' if library.is_default else 'deleted'} {library.name}, {count} songs removed"
 
 
 def _lib_visibility(word: str):
-    async def handler(user: User, name: str, negate: bool, params: list[str]) -> str:
+    def handler(user: User, name: str, negate: bool, params: list[str]) -> str:
         library = accounts.set_visibility(user, name, word)
         return f"{library.name} is {_visibility(library.public)}"
 
     return handler
 
 
-async def _lib_sub(user: User, name: str, negate: bool, params: list[str]) -> str:
+def _lib_sub(user: User, name: str, negate: bool, params: list[str]) -> str:
     if negate:
         return f"unsubscribed from {accounts.unsubscribe(user, name).name}"
     return f"subscribed to {accounts.subscribe(user, name).name}"
 
 
-async def _lib_kick(user: User, name: str, negate: bool, params: list[str]) -> str:
+def _lib_kick(user: User, name: str, negate: bool, params: list[str]) -> str:
     if not params:
         raise AppError("usage: /lib <name> kick <id>")
     target = users.find(params[0])
@@ -134,7 +141,7 @@ async def _lib_kick(user: User, name: str, negate: bool, params: list[str]) -> s
     return f"{target.name} can no longer push to {library.name}, still listening"
 
 
-async def _lib_remove(user: User, name: str, negate: bool, params: list[str]) -> str:
+def _lib_remove(user: User, name: str, negate: bool, params: list[str]) -> str:
     if not params:
         raise AppError("usage: /lib <name> remove <id>")
     target = users.find(params[0])
@@ -170,21 +177,7 @@ async def on_lib(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User)
         return
     if verb not in LIB_VERBS or (negate and verb not in LIB_NEGATABLE):
         raise AppError("usage: /lib <name> new, delete, public, private, sub, no sub, kick <id>, remove <id>")
-    await _reply(update, views.done(await LIB_VERBS[verb](user, name, negate, params)))
-
-
-@registered
-async def on_sub(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
-    if len(context.args) != 1:
-        raise AppError("usage: /sub <library>")
-    await _reply(update, views.done(await _lib_sub(user, context.args[0], False, [])))
-
-
-@registered
-async def on_unsub(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
-    if len(context.args) != 1:
-        raise AppError("usage: /unsub <library>")
-    await _reply(update, views.done(await _lib_sub(user, context.args[0], True, [])))
+    await _reply(update, views.done(LIB_VERBS[verb](user, name, negate, params)))
 
 
 @admin_only
@@ -227,28 +220,66 @@ USER_VERBS = {
     "privileged": _user_role("priv"),
     "video": core_videos.set_access,
 }
-USER_USAGE = "usage: /u <id> halt, no halt, quota 500M, no quota, limit 15 1d, no limit, basic, priv, video, purge"
+USER_USAGE = "usage: /u <id> halt, no halt, quota 500M, no quota, limit 15 1d, no limit, basic, priv, video, reset, purge"
 
 
-@admin_only
-async def on_user(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
+@registered
+async def on_user(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
     args = context.args
+    first = args[0].lower() if args else ""
     if not args:
-        await _reply(update, views.users_text(jobs.stats()))
+        if user.admin:
+            await _reply(update, views.users_text(jobs.stats()))
+        else:
+            await _reply(update, views.user_text(jobs.stats(user.id)[0], _jellyfin_url()))
+        return
+    if first == "me":
+        await _reply(update, views.user_text(jobs.stats(user.id)[0], _jellyfin_url()))
+        return
+    if first in PASS_WORDS:
+        new_password = " ".join(args[1:]).strip()
+        if not new_password:
+            raise AppError("usage: /u pass <new password>")
+        try:
+            await asyncio.to_thread(core_jellyfin.set_password, user, new_password)
+            payload = views.done("✅ jellyfin password updated")
+        except AppError as e:
+            payload = views.error_text(e)
+        await _delete_and_send(update, payload)
+        return
+    if first == "reset":
+        secret = await asyncio.to_thread(core_jellyfin.reset_password, user)
+        await _reply(update, views.jellyfin_login(config.JELLYFIN_PUBLIC_URL, user.name, secret))
+        return
+    if not user.admin:
+        raise AppError(NO_PERMISSION)
+    if first == "sync":
+        if not core_jellyfin.enabled():
+            raise AppError("jellyfin is not configured")
+        audit.changed.clear()
+        audit.take_dirty()
+        result = await jellyfin.sync(context.bot, refresh=True)
+        if result is None:
+            raise AppError("jellyfin sync failed, see the log")
+        await _reply(update, views.jellyfin_synced(result))
         return
     target = users.find(args[0])
     if target is None:
         raise AppError(f"user not found: {args[0]}")
     negate, verb, params = _split(args[1:])
     if verb == "purge" and not negate:
-        count = accounts.purge(admin, target)
+        count = accounts.purge(user, target)
         await _reply(update, views.done(f"purged {target.name}, {count} songs removed"))
+        return
+    if verb == "reset" and not negate:
+        secret = await asyncio.to_thread(core_jellyfin.reset_password, target)
+        await _reply(update, views.jellyfin_login(config.JELLYFIN_PUBLIC_URL, target.name, secret))
         return
     if verb:
         if verb not in USER_VERBS or (negate and verb not in USER_NEGATABLE):
             raise AppError(USER_USAGE)
-        USER_VERBS[verb](admin, target, negate, params)
-    await _reply(update, views.user_text(jobs.stats(target.id)[0]))
+        USER_VERBS[verb](user, target, negate, params)
+    await _reply(update, views.user_text(jobs.stats(target.id)[0], _jellyfin_url()))
 
 
 @admin_only
@@ -290,15 +321,6 @@ async def on_pm(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User)
         except TelegramError as e:
             log.warning("pm to %s failed: %s", user.name, e)
     await _reply(update, views.done(f"sent to {sent} users"))
-
-
-@admin_only
-async def on_formats(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
-    args = context.args
-    if args:
-        accounts.set_extra_formats(admin, [] if args[0].lower() in OFF_WORDS else args)
-    formats = accounts.extra_formats()
-    await _reply(update, views.done(f"extra formats {', '.join(formats)}" if formats else "extra formats none"))
 
 
 @admin_only

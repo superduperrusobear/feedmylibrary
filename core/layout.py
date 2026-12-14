@@ -13,9 +13,12 @@ def roots() -> dict[str, Path]:
     return {
         "music": config.LIBRARY_ROOT,
         "videos": config.VIDEO_ROOT,
-        "versions": config.VERSIONS_ROOT,
         "database": config.DB_PATH.parent,
     }
+
+
+def jellyfin_paths() -> dict[str, str]:
+    return {"jellyfin music": config.JELLYFIN_MUSIC_PATH, "jellyfin videos": config.JELLYFIN_VIDEO_PATH}
 
 
 def mapping() -> list[tuple[str, str]]:
@@ -44,24 +47,17 @@ def problems() -> list[str]:
             continue
         if not _writable(path):
             found.append(f"{name}: {path} is not writable by uid {os.getuid() if hasattr(os, 'getuid') else '?'}")
-    for name, value in jellyfin_paths().items():
-        if config.JELLYFIN_URL and config.JELLYFIN_API_KEY and (not value.startswith("/") or ":" in value):
-            found.append(f"{name}: {value!r} must be a plain absolute path as jellyfin sees it, like /media/music")
+    if config.jellyfin_enabled():
+        for name, value in jellyfin_paths().items():
+            if not value.startswith("/") or ":" in value:
+                found.append(f"{name}: {value!r} must be a plain absolute path as jellyfin sees it, like /media/music")
     return found
-
-
-def jellyfin_paths() -> dict[str, str]:
-    return {"jellyfin music": config.JELLYFIN_MUSIC_PATH, "jellyfin videos": config.JELLYFIN_VIDEO_PATH}
 
 
 def repair() -> int:
     created = 0
     targets = [storage.library_root(config.LIBRARY_ROOT, library.name) for library in libraries.live()]
-    targets += [
-        config.VIDEO_ROOT / storage.safe(user.name, "user")
-        for user in users.everyone()
-        if not user.purged_at and core_videos.allowed(user)
-    ]
+    targets += [storage.video_root(config.VIDEO_ROOT, user.name) for user in core_videos.video_users(users.everyone())]
     targets += [storage.staging(config.LIBRARY_ROOT), storage.staging(config.VIDEO_ROOT)]
     for path in targets:
         if not path.exists():

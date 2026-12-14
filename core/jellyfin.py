@@ -10,17 +10,19 @@ import requests
 import config
 from core import layout, storage
 from core import videos as core_videos
-from core.errors import NO_PERMISSION, AppError
-from database import audit, libraries, users
+from core.errors import AppError
+from database import libraries, users
 from database.users import User
 
 MUSIC = "music"
 HOME_VIDEOS = "homevideos"
 VIDEO_SUFFIX = " videos"
 PASSWORD_BYTES = 12
+MIN_PASSWORD_LEN = 4
 TIMEOUT = 30
 ERROR_TEXT = 200
 CLIENT = 'MediaBrowser Client="feedmylibrary", Device="bot", DeviceId="feedmylibrary-bot", Version="1.0"'
+REFRESH_PARAMS = {"Recursive": "true", "MetadataRefreshMode": "Default", "ImageRefreshMode": "Default"}
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -47,7 +49,7 @@ class Target:
 
 
 def enabled() -> bool:
-    return bool(config.JELLYFIN_URL and config.JELLYFIN_API_KEY)
+    return config.jellyfin_enabled()
 
 
 def _call(method: str, path: str, **kwargs):
@@ -68,10 +70,6 @@ def _music_folder(name: str) -> str:
 
 def _video_folder(user: User) -> str:
     return str(PurePosixPath(config.JELLYFIN_VIDEO_PATH) / storage.safe(user.name, "user"))
-
-
-def _video_users(everyone: list[User]) -> list[User]:
-    return [u for u in everyone if not u.purged_at and core_videos.allowed(u)]
 
 
 def _library_target(library) -> Target:
@@ -97,11 +95,17 @@ def _video_target(user: User) -> Target:
 
 
 def _targets(everyone: list[User]) -> list[Target]:
-    return [_library_target(library) for library in libraries.live()] + [_video_target(u) for u in _video_users(everyone)]
+    return [_library_target(library) for library in libraries.live()] + [
+        _video_target(u) for u in core_videos.video_users(everyone)
+    ]
 
 
 def _folders() -> list[dict]:
     return _call("GET", "/Library/VirtualFolders") or []
+
+
+def _accounts() -> list[dict]:
+    return _call("GET", "/Users") or []
 
 
 def _add_folder(target: Target) -> str:
@@ -127,7 +131,7 @@ def _sync_folders(everyone: list[User], result: SyncResult) -> dict[tuple[str, i
     for library in libraries.deleted_with_jellyfin():
         _remove_recorded(library.jellyfin_id, by_id, result)
         libraries.set_jellyfin_id(library, None)
-    wanted_video = {user.id for user in _video_users(everyone)}
+    wanted_video = {user.id for user in core_videos.video_users(everyone)}
     for user in everyone:
         if user.jellyfin_video_id and user.id not in wanted_video:
             _remove_recorded(user.jellyfin_video_id, by_id, result)
@@ -135,12 +139,18 @@ def _sync_folders(everyone: list[User], result: SyncResult) -> dict[tuple[str, i
     remote = _folders() if result.libraries_removed else list(by_id.values())
     by_id = {folder["ItemId"]: folder for folder in remote}
     by_name = {folder["Name"].lower(): folder for folder in remote}
+    by_path = {loc.rstrip("/"): folder for folder in remote for loc in (folder.get("Locations") or [])}
     ids = {}
     for target in _targets(everyone):
         if target.recorded and target.recorded in by_id:
             ids[target.key] = target.recorded
+        elif target.path.rstrip("/") in by_path:
+            folder = by_path[target.path.rstrip("/")]
+            target.record(folder["ItemId"])
+            ids[target.key] = folder["ItemId"]
         elif target.name.lower() in by_name:
-            result.conflicts.append(f"library {target.name} already exists in jellyfin and was not made by the bot")
+            other = by_name[target.name.lower()]
+            result.conflicts.append(f"library {target.name} already exists in jellyfin at {other.get('Locations') or []}")
         else:
             try:
                 ids[target.key] = _add_folder(target)
@@ -166,6 +176,7 @@ def _sync_policy(remote: dict, user: User, ids: dict[tuple[str, int], str]) -> b
         "EnableAllFolders": False,
         "EnabledFolders": _allowed_folders(user, ids),
         "EnableContentDeletion": False,
+        "EnableUserPreferenceAccess": True,
     }
     if all(policy.get(key) == value for key, value in wanted.items()):
         return False
@@ -186,7 +197,7 @@ def _provision(user: User, ids: dict[tuple[str, int], str]) -> tuple[dict, str]:
 
 
 def _sync_users(everyone: list[User], ids: dict[tuple[str, int], str], result: SyncResult) -> None:
-    remote = _call("GET", "/Users") or []
+    remote = _accounts()
     by_id = {account["Id"]: account for account in remote}
     by_name = {account["Name"].lower(): account for account in remote}
     for user in everyone:
@@ -201,8 +212,18 @@ def _sync_users(everyone: list[User], ids: dict[tuple[str, int], str], result: S
                 users.set_jellyfin_id(user, None)
             continue
         if account is None:
-            if user.name.lower() in by_name:
-                result.conflicts.append(f"account {user.name} already exists in jellyfin and is not linked to bot user {user.id}")
+            existing = by_name.get(user.name.lower())
+            if existing is not None:
+                if existing["Policy"].get("IsAdministrator"):
+                    result.conflicts.append(f"account {user.name} is a jellyfin admin, left untouched")
+                    continue
+                owner = users.by_jellyfin_id(existing["Id"])
+                if owner is not None and owner.id != user.id:
+                    result.conflicts.append(f"account {user.name} is already linked to bot user {owner.id}")
+                    continue
+                users.set_jellyfin_id(user, existing["Id"])
+                if _sync_policy(existing, user, ids):
+                    result.policies_updated += 1
                 continue
             account, secret = _provision(user, ids)
             result.created.append((user, secret))
@@ -212,7 +233,7 @@ def _sync_users(everyone: list[User], ids: dict[tuple[str, int], str], result: S
             result.policies_updated += 1
 
 
-def sync() -> SyncResult:
+def sync(refresh: bool = False) -> SyncResult:
     result = SyncResult()
     if not enabled():
         return result
@@ -221,65 +242,64 @@ def sync() -> SyncResult:
         layout.repair()
         ids = _sync_folders(everyone, result)
         _sync_users(everyone, ids, result)
+        if refresh:
+            _call("POST", "/Library/Refresh")
     return result
 
 
-def _accounts() -> list[dict]:
-    return _call("GET", "/Users") or []
+def needs_sync(library_ids: set[int], video_user_ids: set[int]) -> bool:
+    for library_id in library_ids:
+        library = libraries.get(library_id)
+        if library is not None and library.jellyfin_id is None:
+            return True
+    for user_id in video_user_ids:
+        user = users.get(user_id)
+        if user is not None and not user.purged_at and core_videos.allowed(user) and user.jellyfin_video_id is None:
+            return True
+    return False
 
 
-def accounts() -> list[dict]:
+def refresh(library_ids: set[int], video_user_ids: set[int]) -> int:
+    if not enabled():
+        return 0
+    item_ids: set[str] = set()
+    for library_id in library_ids:
+        library = libraries.get(library_id)
+        if library and library.jellyfin_id:
+            item_ids.add(library.jellyfin_id)
+    for user_id in video_user_ids:
+        user = users.get(user_id)
+        if user and user.jellyfin_video_id:
+            item_ids.add(user.jellyfin_video_id)
+    count = 0
+    for item_id in item_ids:
+        try:
+            _call("POST", f"/Items/{item_id}/Refresh", params=REFRESH_PARAMS)
+            count += 1
+        except Exception as e:
+            log.warning("jellyfin refresh failed for %s: %s", item_id, e)
+    return count
+
+
+def set_password(user: User, new_password: str) -> None:
     if not enabled():
         raise AppError("jellyfin is not configured")
-    rows = []
-    for account in _accounts():
-        linked = users.by_jellyfin_id(account["Id"])
-        rows.append({
-            "id": account["Id"],
-            "name": account["Name"],
-            "admin": bool(account["Policy"].get("IsAdministrator")),
-            "linked": f"#{linked.id} {linked.name}" if linked else "",
-        })
-    return rows
-
-
-def link(admin: User, target: User | None, jellyfin_id: str) -> dict:
-    if not admin.admin:
-        raise AppError(NO_PERMISSION)
-    if not enabled():
-        raise AppError("jellyfin is not configured")
-    if target is None or target.purged_at:
-        raise AppError("user not found")
-    if target.admin:
+    if user.admin:
         raise AppError("the admin manages their own jellyfin login")
-    account = next((a for a in _accounts() if a["Id"] == jellyfin_id), None)
-    if account is None:
-        raise AppError(f"no jellyfin account with id {jellyfin_id}")
-    if account["Policy"].get("IsAdministrator"):
-        raise AppError("cannot link a jellyfin administrator")
-    owner = users.by_jellyfin_id(jellyfin_id)
-    if owner is not None and owner.id != target.id:
-        raise AppError(f"already linked to bot user {owner.id}")
-    users.set_jellyfin_id(target, jellyfin_id)
-    audit.log(admin.id, audit.JELLYFIN_LINK, f"{target.name} -> {account['Name']}")
-    return account
-
-
-def unlink(admin: User, target: User | None) -> None:
-    if not admin.admin:
-        raise AppError(NO_PERMISSION)
-    if target is None or not target.jellyfin_id:
-        raise AppError("user is not linked")
-    users.set_jellyfin_id(target, None)
-    audit.log(admin.id, audit.JELLYFIN_UNLINK, target.name)
+    if user.purged_at:
+        raise AppError("user is purged")
+    if len(new_password) < MIN_PASSWORD_LEN:
+        raise AppError(f"password must be at least {MIN_PASSWORD_LEN} characters")
+    if not user.jellyfin_id:
+        sync()
+        user = users.get(user.id)
+    account = next((a for a in _accounts() if a["Id"] == user.jellyfin_id), None) if user and user.jellyfin_id else None
+    if account is None or account["Policy"].get("IsAdministrator"):
+        raise AppError("no jellyfin account to update")
+    _call("POST", "/Users/Password", params={"userId": account["Id"]}, json={"CurrentPw": "", "NewPw": new_password})
 
 
 def reset_password(user: User) -> str:
-    if not enabled():
-        raise AppError("jellyfin is not configured")
-    account = next((a for a in _accounts() if a["Id"] == user.jellyfin_id), None) if user.jellyfin_id else None
-    if account is None or account["Policy"].get("IsAdministrator"):
-        raise AppError("no jellyfin account to reset")
     secret = password()
-    _call("POST", "/Users/Password", params={"userId": account["Id"]}, json={"CurrentPw": "", "NewPw": secret})
+    set_password(user, secret)
     return secret

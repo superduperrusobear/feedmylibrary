@@ -1,7 +1,8 @@
 import re
 from pathlib import Path
 
-from core import downloader, pipeline, storage
+import config
+from core import pipeline, storage
 from core.errors import NO_PERMISSION, AppError
 from database import audit, db, invites, jobs, libraries, requests, settings, users, videos
 from database.jobs import Job
@@ -158,8 +159,7 @@ def _empty_library(library: Library) -> int:
     songs = jobs.saved_in_library(library.id)
     for job in songs:
         _remove_song(job)
-    for root in pipeline.library_roots(library.name):
-        storage.remove_tree(root)
+    storage.remove_tree(storage.library_root(config.LIBRARY_ROOT, library.name))
     return len(songs)
 
 
@@ -174,6 +174,7 @@ def delete_library(user: User, name: str) -> tuple[Library, int]:
     if library.is_default:
         count = _empty_library(library)
         audit.log(user.id, audit.EMPTY_LIBRARY, f"{library.name}: {count} songs")
+        audit.mark_library_dirty(library.id)
     else:
         count = _drop_library(library)
         audit.log(user.id, audit.DELETE_LIBRARY, f"{library.name}: {count} songs")
@@ -264,21 +265,6 @@ def window_label(seconds: int) -> str:
     return "".join(parts) or "0m"
 
 
-def extra_formats() -> tuple[str, ...]:
-    value = settings.get(settings.EXTRA_FORMATS)
-    return tuple(value.split(",")) if value else ()
-
-
-def set_extra_formats(admin: User, words: list[str]) -> tuple[str, ...]:
-    formats = tuple(dict.fromkeys(word.lower().strip(",") for word in words))
-    unknown = [fmt for fmt in formats if fmt not in downloader.CODECS]
-    if unknown:
-        raise AppError(f"usage: /formats {' '.join(downloader.CODECS)}, or /formats no")
-    settings.put(settings.EXTRA_FORMATS, ",".join(formats) or None)
-    audit.log(admin.id, audit.FORMATS, ", ".join(formats) or "none")
-    return formats
-
-
 def max_size() -> int | None:
     value = settings.get(settings.MAX_SIZE)
     return int(value) if value else None
@@ -318,7 +304,7 @@ def _require_limit(user: User) -> None:
         raise AppError(f"limit reached {used} / {user.limit_count} per {window_label(user.limit_seconds)}")
 
 
-def _require_review(user: User, job: Job) -> None:
+def _require_review(job: Job) -> None:
     limit = max_size()
     if limit and job.track.size > limit:
         raise ReviewRequired(job)
@@ -336,19 +322,25 @@ def review(admin: User, job: Job | None, approve: bool) -> tuple[Job, User]:
     return job, owner
 
 
-def save_song(user: User, job: Job, reviewed: bool = False) -> list[Path]:
+def save_song(user: User, job: Job, reviewed: bool = False) -> Path:
     library = libraries.get(job.library_id)
     if library is None or libraries.member_role(library.id, user.id) not in WRITE_ROLES:
         raise AppError(NO_PERMISSION)
     user = users.get(user.id)
-    require_quota(user)
+    require_quota(user, job.track.size)
     _require_limit(user)
     if not reviewed:
-        _require_review(user, job)
-    paths = pipeline.save(job.track, library.name, extra_formats())
-    jobs.set_saved(job, paths)
+        _require_review(job)
+    path = pipeline.save(job.track, library.name)
+    try:
+        require_quota(user, path.stat().st_size)
+    except AppError:
+        storage.remove(path)
+        raise
+    jobs.set_saved(job, [path])
     audit.log(user.id, audit.SAVE, describe(job))
-    return paths
+    audit.mark_library_dirty(library.id)
+    return path
 
 
 def can_delete(user: User, job: Job) -> bool:
@@ -363,6 +355,7 @@ def delete_song(user: User, job: Job | None) -> None:
         raise AppError(NO_PERMISSION)
     _remove_song(job)
     audit.log(user.id, audit.DELETE, describe(job))
+    audit.mark_library_dirty(job.library_id)
 
 
 def require_target(admin: User, target: User | None, allow_admin: bool = False) -> User:
@@ -424,12 +417,12 @@ def set_role(admin: User, target: User | None, word: str) -> str:
 
 def purge(admin: User, target: User | None) -> int:
     target = require_target(admin, target)
-    users.revoke(target)
-    users.mark_purged(target)
+    users.purge(target)
     count = sum(_drop_library(library) for library in libraries.owned_by(target.id))
     songs = jobs.saved_by_user(target.id)
     for job in songs:
         _remove_song(job)
+        audit.mark_library_dirty(job.library_id)
     libraries.remove_memberships(target.id)
     for video in videos.stored_for(target.id):
         remove_video(video, videos.DELETED)

@@ -36,6 +36,10 @@ def library_root(root: Path, library: str) -> Path:
     return root / safe(library, "library")
 
 
+def video_root(root: Path, username: str) -> Path:
+    return root / safe(username, "user")
+
+
 def target(root: Path, track: Track, suffix: str) -> Path:
     return (
         root

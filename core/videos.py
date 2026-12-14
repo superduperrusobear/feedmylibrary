@@ -10,9 +10,9 @@ from database.videos import Video
 
 INFINITE = -1
 NO_LEASE = 0
+DEFAULT_LEASE_SECONDS = 4 * 3600
 INFINITE_WORDS = ("inf", "infinite", "forever")
 DEFAULT_WORD = "default"
-DEFAULT_LEASE = "4h"
 
 
 @dataclass
@@ -34,9 +34,7 @@ def lease_label(seconds: int) -> str:
 
 def default_lease() -> int:
     value = settings.get(settings.VIDEO_LEASE)
-    if value is not None:
-        return int(value)
-    return parse_lease(DEFAULT_LEASE) or NO_LEASE
+    return int(value) if value is not None else DEFAULT_LEASE_SECONDS
 
 
 def set_default_lease(admin: User, text: str | None) -> int:
@@ -52,6 +50,10 @@ def allowed(user: User) -> bool:
     return user.admin or bool(user.video_enabled)
 
 
+def video_users(everyone: list[User]) -> list[User]:
+    return [user for user in everyone if not user.purged_at and allowed(user)]
+
+
 def lease_for(user: User) -> int:
     return default_lease() if user.video_lease_seconds is None else user.video_lease_seconds
 
@@ -63,7 +65,7 @@ def _require_size(user: User, size: int) -> None:
 
 def _target_path(user: User, info: dict, suffix: str) -> Path:
     title = storage.safe(info.get("title") or "", "video")
-    return config.VIDEO_ROOT / storage.safe(user.name, "user") / f"{title} [{info.get('id', 'x')}]{suffix}"
+    return storage.video_root(config.VIDEO_ROOT, user.name) / f"{title} [{info.get('id', 'x')}]{suffix}"
 
 
 def fetch(user: User, url: str) -> Fetched:
@@ -80,6 +82,7 @@ def fetch(user: User, url: str) -> Fetched:
     size = path.stat().st_size
     try:
         _require_size(user, size)
+        accounts.require_quota(user, size)
     except AppError:
         path.unlink(missing_ok=True)
         raise
@@ -92,6 +95,7 @@ def fetch(user: User, url: str) -> Fetched:
     expires_at = None if lease == INFINITE else db.ahead(lease)
     video = videos.create(user.id, title, url, str(dest), size, expires_at)
     audit.log(user.id, audit.VIDEO, f"#{video.id} {title} lease {lease_label(lease)}")
+    audit.mark_video_dirty(user.id)
     return Fetched(title, dest, video)
 
 
@@ -106,6 +110,7 @@ def delete(user: User, video_id: int) -> Video:
     video = owned(user, video_id)
     accounts.remove_video(video, videos.DELETED)
     audit.log(user.id, audit.VIDEO_DELETE, f"#{video.id} {video.title}")
+    audit.mark_video_dirty(user.id)
     return video
 
 
@@ -114,6 +119,7 @@ def sweep() -> int:
     for video in expired:
         accounts.remove_video(video, videos.EXPIRED)
         audit.log(video.user_id, audit.VIDEO_EXPIRE, f"#{video.id} {video.title}")
+        audit.mark_video_dirty(video.user_id)
     return len(expired)
 
 

@@ -7,13 +7,11 @@ import config
 from core import accounts, layout
 from database.users import PRIVILEGED
 
-PATH_KEYS = ("LIBRARY_ROOT", "VIDEO_ROOT", "VERSIONS_ROOT", "JELLYFIN_MEDIA_PATH", "JELLYFIN_MUSIC_PATH", "JELLYFIN_VIDEO_PATH")
-
 
 @pytest.fixture
 def reload_config(monkeypatch):
     def load(**env):
-        for key in PATH_KEYS + ("MEDIA_DIR",):
+        for key in ("MEDIA_DIR", "JELLYFIN_MEDIA_PATH"):
             monkeypatch.setenv(key, env.get(key, ""))
         return importlib.reload(config)
 
@@ -24,7 +22,7 @@ def reload_config(monkeypatch):
 
 def test_everything_from_one_folder(reload_config):
     cfg = reload_config(MEDIA_DIR="/media")
-    assert (cfg.LIBRARY_ROOT, cfg.VIDEO_ROOT, cfg.VERSIONS_ROOT) == (Path("/media/music"), Path("/media/videos"), Path("/media/.versions"))
+    assert (cfg.LIBRARY_ROOT, cfg.VIDEO_ROOT) == (Path("/media/music"), Path("/media/videos"))
     assert (cfg.JELLYFIN_MUSIC_PATH, cfg.JELLYFIN_VIDEO_PATH) == ("/media/music", "/media/videos")
 
 
@@ -32,12 +30,6 @@ def test_jellyfin_mounted_elsewhere(reload_config):
     cfg = reload_config(MEDIA_DIR="/data/media", JELLYFIN_MEDIA_PATH="/media")
     assert cfg.LIBRARY_ROOT == Path("/data/media/music")
     assert (cfg.JELLYFIN_MUSIC_PATH, cfg.JELLYFIN_VIDEO_PATH) == ("/media/music", "/media/videos")
-
-
-def test_explicit_paths_win(reload_config):
-    cfg = reload_config(MEDIA_DIR="/media", LIBRARY_ROOT="/elsewhere/tracks", JELLYFIN_MUSIC_PATH="/jf/tracks")
-    assert cfg.LIBRARY_ROOT == Path("/elsewhere/tracks") and cfg.JELLYFIN_MUSIC_PATH == "/jf/tracks"
-    assert cfg.VIDEO_ROOT == Path("/media/videos")
 
 
 def test_repair_creates_missing_folders(admin):
