@@ -1,0 +1,115 @@
+from pathlib import Path
+
+import pytest
+
+import config
+from core import accounts, downloader, probe, videos
+from core.errors import AppError
+from database import db, jobs, settings, users
+from database import videos as video_rows
+from database.users import PRIVILEGED
+
+INFO = {"id": "abc", "title": "Clip", "requested_formats": [{"filesize": 600}, {"filesize": 400}]}
+
+
+@pytest.fixture
+def pal(admin):
+    token, _ = accounts.create_invite(admin, PRIVILEGED, 7)
+    return accounts.join(token, 2, "pal")
+
+
+@pytest.fixture
+def fake_download(monkeypatch, tmp_path):
+    def download_video(url, dest_dir):
+        path = dest_dir / "abc.mp4"
+        path.write_bytes(b"x" * 1000)
+        return path
+
+    monkeypatch.setattr(probe, "probe", lambda url, fmt=None: dict(INFO))
+    monkeypatch.setattr(downloader, "download_video", download_video)
+
+
+def test_requires_permission(pal, fake_download):
+    with pytest.raises(AppError, match="insufficient permissions"):
+        videos.fetch(pal, "u")
+
+
+def test_default_lease_and_storage(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    fetched = videos.fetch(pal, "u")
+    video = fetched.video
+    assert video.size == 1000 and Path(video.path).exists()
+    assert Path(video.path).parent == config.VIDEO_ROOT / "pal"
+    assert video.expires_at > db.now()
+    assert accounts.used_bytes(pal.id) == 1000
+    assert videos.default_lease() == 4 * 3600
+
+
+def test_no_lease_is_not_kept(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    videos.set_access(admin, pal, False, ["no", "lease"])
+    fetched = videos.fetch(pal, "u")
+    assert fetched.video is None and fetched.path.exists()
+    assert video_rows.stored_for(pal.id) == []
+
+
+def test_infinite_lease(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    videos.set_access(admin, pal, False, ["lease", "inf"])
+    assert videos.fetch(pal, "u").video.expires_at is None
+
+
+def test_video_limit_and_shared_quota(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    videos.set_access(admin, pal, False, ["limit", "500"])
+    with pytest.raises(AppError, match="video too large"):
+        videos.fetch(pal, "u")
+    videos.set_access(admin, pal, False, ["no", "limit"])
+    accounts.set_quota(admin, pal, "900")
+    with pytest.raises(AppError, match="quota exceeded"):
+        videos.fetch(pal, "u")
+
+
+def test_sweep_expires(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    video = videos.fetch(pal, "u").video
+    db.execute("UPDATE videos SET expires_at = ? WHERE id = ?", db.ago(60), video.id)
+    assert videos.sweep() == 1
+    assert video_rows.get(video.id).status == video_rows.EXPIRED
+    assert not Path(video.path).exists()
+    assert config.VIDEO_ROOT.exists()
+
+
+def test_delete_owned_only(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    video = videos.fetch(pal, "u").video
+    with pytest.raises(AppError, match="video not found"):
+        videos.delete(admin, video.id)
+    videos.delete(pal, video.id)
+    assert video_rows.get(video.id).status == video_rows.DELETED
+
+
+def test_default_lease_setting(admin):
+    assert videos.set_default_lease(admin, "15d") == 15 * 86400
+    assert videos.set_default_lease(admin, None) == videos.NO_LEASE
+    assert settings.get(settings.VIDEO_LEASE) == "0"
+    with pytest.raises(AppError, match="usage"):
+        videos.set_default_lease(admin, "soon")
+
+
+def test_access_toggle_and_usage(admin, pal):
+    videos.set_access(admin, pal, False, [])
+    assert videos.allowed(users.get(pal.id))
+    videos.set_access(admin, pal, True, [])
+    assert not videos.allowed(users.get(pal.id))
+    with pytest.raises(AppError, match="usage"):
+        videos.set_access(admin, pal, False, ["lease", "soon"])
+
+
+def test_purge_removes_videos(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    video = videos.fetch(pal, "u").video
+    accounts.purge(admin, pal)
+    assert video_rows.get(video.id).status == video_rows.DELETED
+    assert not Path(video.path).exists()
+    assert jobs.stats(pal.id)[0]["used_bytes"] == 0

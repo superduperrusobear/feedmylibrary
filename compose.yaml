@@ -1,0 +1,31 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      LIBRARY_ROOT: /music
+      VERSIONS_ROOT: /versions
+      VIDEO_ROOT: /videos
+      DB_PATH: /data/feedmylibrary.db
+    volumes:
+      - ${MEDIA_DIR:-/mnt/cloudstack/media}/music:/music
+      - ${VERSIONS_DIR:-/mnt/cloudstack/music-versions}:/versions
+      - ${MEDIA_DIR:-/mnt/cloudstack/media}/videos:/videos
+      - ./data:/data
+
+  jellyfin:
+    image: jellyfin/jellyfin:${JELLYFIN_TAG:-latest}
+    profiles: ["jellyfin"]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "8096:8096/tcp"
+      - "7359:7359/udp"
+    environment:
+      JELLYFIN_PublishedServerUrl: ${JELLYFIN_PUBLIC_URL:-}
+    volumes:
+      - ./jellyfin/config:/config
+      - ./jellyfin/cache:/cache
+      - ${MEDIA_DIR:-/mnt/cloudstack/media}:/media:ro

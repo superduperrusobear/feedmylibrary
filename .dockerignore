@@ -1,0 +1,10 @@
+.env
+.git
+.venv
+data
+library
+versions
+tests
+__pycache__
+videos
+jellyfin

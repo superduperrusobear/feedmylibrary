@@ -1,0 +1,11 @@
+.env
+data/
+versions/
+videos/
+library/*
+!library/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+jellyfin/
