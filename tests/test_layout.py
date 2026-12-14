@@ -56,3 +56,12 @@ def test_unwritable_root_is_reported(env, monkeypatch, tmp_path):
     blocker.write_text("x")
     monkeypatch.setattr(config, "LIBRARY_ROOT", blocker / "music")
     assert any(problem.startswith("music:") for problem in layout.problems())
+
+
+@pytest.mark.parametrize("value", ["/mnt/cloudstack/media:/media/music", "media/music", "C:/media/music"])
+def test_bad_jellyfin_path_is_reported(env, monkeypatch, value):
+    monkeypatch.setattr(config, "JELLYFIN_MUSIC_PATH", value)
+    assert not any(problem.startswith("jellyfin music:") for problem in layout.problems())
+    monkeypatch.setattr(config, "JELLYFIN_URL", "http://jellyfin:8096")
+    monkeypatch.setattr(config, "JELLYFIN_API_KEY", "key")
+    assert any(problem.startswith("jellyfin music:") for problem in layout.problems())

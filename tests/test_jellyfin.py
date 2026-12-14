@@ -301,3 +301,27 @@ def test_failed_lockdown_rolls_back_and_retries(admin, fake, monkeypatch):
     created = jellyfin.sync().created
     assert [user.name for user, _ in created] == ["pal"]
     assert fake.policy("pal")["EnableAllFolders"] is False
+
+
+def test_failed_library_does_not_stop_account_sync(admin, fake, monkeypatch):
+    pal = _member(admin, 2, "pal", BASIC)
+    real = jellyfin._call
+
+    def reject_pal_library(method, path, **kw):
+        if method == "POST" and path == "/Library/VirtualFolders" and kw["params"]["name"] == "pal":
+            raise AppError("jellyfin POST /Library/VirtualFolders -> 400 bad path")
+        return real(method, path, **kw)
+
+    monkeypatch.setattr(jellyfin, "_call", reject_pal_library)
+    result = jellyfin.sync()
+    assert any("library pal could not be created" in c for c in result.conflicts)
+    assert [user.name for user, _ in result.created] == ["pal"]
+    assert users.get(pal.id).jellyfin_id is not None
+
+
+def test_purged_user_hidden_from_list(admin, fake):
+    from database import jobs
+    pal = _member(admin, 2, "pal", BASIC)
+    accounts.purge(admin, pal)
+    assert [row["name"] for row in jobs.stats()] == ["boss"]
+    assert jobs.stats(pal.id)[0]["purged_at"] is not None

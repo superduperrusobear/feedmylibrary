@@ -19,6 +19,7 @@ HOME_VIDEOS = "homevideos"
 VIDEO_SUFFIX = " videos"
 PASSWORD_BYTES = 12
 TIMEOUT = 30
+ERROR_TEXT = 200
 CLIENT = 'MediaBrowser Client="feedmylibrary", Device="bot", DeviceId="feedmylibrary-bot", Version="1.0"'
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,8 @@ def enabled() -> bool:
 def _call(method: str, path: str, **kwargs):
     headers = {"Authorization": f'{CLIENT}, Token="{config.JELLYFIN_API_KEY}"'}
     response = requests.request(method, f"{config.JELLYFIN_URL}{path}", headers=headers, timeout=TIMEOUT, **kwargs)
-    response.raise_for_status()
+    if not response.ok:
+        raise AppError(f"jellyfin {method} {path} -> {response.status_code} {response.text.strip()[:ERROR_TEXT]}")
     return response.json() if response.content and "json" in response.headers.get("Content-Type", "") else None
 
 
@@ -140,8 +142,12 @@ def _sync_folders(everyone: list[User], result: SyncResult) -> dict[tuple[str, i
         elif target.name.lower() in by_name:
             result.conflicts.append(f"library {target.name} already exists in jellyfin and was not made by the bot")
         else:
-            ids[target.key] = _add_folder(target)
-            result.libraries_added += 1
+            try:
+                ids[target.key] = _add_folder(target)
+                result.libraries_added += 1
+            except Exception as e:
+                log.warning("could not create jellyfin library %s: %s", target.name, e)
+                result.conflicts.append(f"library {target.name} could not be created: {e}")
     return ids
 
 

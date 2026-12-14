@@ -134,10 +134,10 @@ def songs(library_ids: list[int], limit: int) -> list[dict]:
 
 
 def stats(user_id: int | None = None) -> list[dict]:
-    where = "WHERE u.id = ?" if user_id else ""
+    where = "WHERE u.id = ?" if user_id else "WHERE u.purged_at IS NULL"
     params = (user_id,) if user_id else ()
     rows = db.many(
-        f"SELECT u.id, u.name, u.role, u.revoked_at, u.halted_until, u.quota_bytes, u.limit_count, u.limit_seconds, "
+        f"SELECT u.id, u.name, u.role, u.revoked_at, u.halted_until, u.purged_at, u.quota_bytes, u.limit_count, u.limit_seconds, "
         f"u.video_enabled, u.video_max_bytes, u.video_lease_seconds, "
         f"COALESCE(SUM(CASE WHEN j.status = '{SAVED}' THEN j.size END), 0) "
         f"+ (SELECT COALESCE(SUM(v.size), 0) FROM videos v WHERE v.user_id = u.id AND v.status = 'stored') AS used_bytes, "

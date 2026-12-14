@@ -230,6 +230,8 @@ def _storage(row: dict) -> str:
 
 
 def _state(row: dict) -> str:
+    if row["purged_at"]:
+        return "purged"
     until = row["halted_until"]
     if not row["revoked_at"] or (until and until <= db.now()):
         return "active"

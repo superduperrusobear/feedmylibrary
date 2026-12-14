@@ -20,7 +20,7 @@ def roots() -> dict[str, Path]:
 
 def mapping() -> list[tuple[str, str]]:
     rows = [(name, str(path.resolve())) for name, path in roots().items()]
-    rows += [("jellyfin music", config.JELLYFIN_MUSIC_PATH), ("jellyfin videos", config.JELLYFIN_VIDEO_PATH)]
+    rows += list(jellyfin_paths().items())
     return rows
 
 
@@ -44,7 +44,14 @@ def problems() -> list[str]:
             continue
         if not _writable(path):
             found.append(f"{name}: {path} is not writable by uid {os.getuid() if hasattr(os, 'getuid') else '?'}")
+    for name, value in jellyfin_paths().items():
+        if config.JELLYFIN_URL and config.JELLYFIN_API_KEY and (not value.startswith("/") or ":" in value):
+            found.append(f"{name}: {value!r} must be a plain absolute path as jellyfin sees it, like /media/music")
     return found
+
+
+def jellyfin_paths() -> dict[str, str]:
+    return {"jellyfin music": config.JELLYFIN_MUSIC_PATH, "jellyfin videos": config.JELLYFIN_VIDEO_PATH}
 
 
 def repair() -> int:
