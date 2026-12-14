@@ -5,14 +5,10 @@ services:
     env_file: .env
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
-      LIBRARY_ROOT: /music
-      VERSIONS_ROOT: /versions
-      VIDEO_ROOT: /videos
+      MEDIA_DIR: /media
       DB_PATH: /data/feedmylibrary.db
     volumes:
-      - ${MEDIA_DIR:-/mnt/cloudstack/media}/music:/music
-      - ${VERSIONS_DIR:-/mnt/cloudstack/music-versions}:/versions
-      - ${MEDIA_DIR:-/mnt/cloudstack/media}/videos:/videos
+      - ${MEDIA_DIR:-/mnt/cloudstack/media}:/media
       - ./data:/data
 
   jellyfin:

@@ -6,7 +6,7 @@ The bot keeps a Jellyfin server in step with its own users and libraries. Every 
 
 | Bot | Jellyfin |
 |---|---|
-| Library `mix` | Music library `mix` at `JELLYFIN_MUSIC_PATH/mix` |
+| Library `mix` | Music library `mix` at `/media/music/mix` |
 | User with video access | Home videos library `<user> videos` at `JELLYFIN_VIDEO_PATH/<user>` |
 | New user (`/start <invite>`) | Account with the same name and a random password, sent to the user once in Telegram. The Jellyfin user id is stored against the bot user |
 | Owner, pusher or subscriber of a library | That library is enabled in the account's access list |
@@ -35,22 +35,25 @@ Jellyfin only supports Docker on Linux hosts.
 
 ### 1. Paths
 
-The bot and Jellyfin must see the same folders. With one host media folder:
+Everything lives in one host folder:
 
 ```
 /mnt/cloudstack/media/music/<library>/<Artist>/<Album>/<Song>
 /mnt/cloudstack/media/videos/<user>/<Video>
+/mnt/cloudstack/media/.versions/...
 ```
 
 In `.env`:
 
 ```
 MEDIA_DIR=/mnt/cloudstack/media
-JELLYFIN_MUSIC_PATH=/media/music
-JELLYFIN_VIDEO_PATH=/media/videos
 ```
 
-`compose.yaml` mounts `MEDIA_DIR/music` at `/music` and `MEDIA_DIR/videos` at `/videos` in the bot, and all of `MEDIA_DIR` at `/media` (read-only) in Jellyfin. So a track the bot saves at `/music/mix/...` is `/media/music/mix/...` to Jellyfin. If you run Jellyfin outside this compose file with a different mount, set `JELLYFIN_MUSIC_PATH` and `JELLYFIN_VIDEO_PATH` to wherever it sees those folders.
+`compose.yaml` mounts that folder at `/media` in both the bot and Jellyfin (read-only for Jellyfin), so a file the bot writes at `/media/music/mix/...` is the same path to Jellyfin. Nothing else needs setting.
+
+If your Jellyfin container mounts the folder somewhere else, set `JELLYFIN_MEDIA_PATH` to that path, for example `JELLYFIN_MEDIA_PATH=/data/media`. `JELLYFIN_MUSIC_PATH` and `JELLYFIN_VIDEO_PATH` exist for unusual layouts and override everything.
+
+On startup, and on every sync, the bot creates any missing library and video folders before telling Jellyfin about them. `/paths` shows the mapping.
 
 Downloads are tagged in `music/.incoming` and `videos/.incoming`, which are not inside any library, and only moved into a library folder once complete. Jellyfin never sees a half-written file.
 

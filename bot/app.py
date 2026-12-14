@@ -7,6 +7,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Mess
 import config
 from bot import buttons, cards, commands, jellyfin, videos, views
 from bot.auth import registered
+from core import layout
 from core import videos as core_videos
 from database import db
 
@@ -31,6 +32,7 @@ COMMANDS = {
     ("lease",): commands.on_lease,
     ("v", "videos"): videos.on_videos,
     ("jf", "jellyfin"): registered(jellyfin.on_jellyfin),
+    ("paths",): commands.on_paths,
     ("log",): commands.on_log,
 }
 PM_CAPTION = r"^/pm(\s|$)"
@@ -62,7 +64,14 @@ def run() -> None:
     missing = [tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]
     if missing:
         raise SystemExit(f"not found on PATH: {', '.join(missing)} (restart the terminal after installing)")
+    broken = layout.problems()
+    if broken:
+        raise SystemExit("storage is not usable:\n  " + "\n  ".join(broken))
     db.init()
+    created = layout.repair()
+    for name, path in layout.mapping():
+        log.info("%-16s %s", name, path)
+    log.info("repaired %s missing folders", created)
     private = filters.ChatType.PRIVATE
     app = Application.builder().token(config.TELEGRAM_TOKEN).concurrent_updates(True).post_init(_start).build()
     for names, handler in COMMANDS.items():

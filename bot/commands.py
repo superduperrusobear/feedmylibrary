@@ -8,7 +8,7 @@ import config
 from bot import jellyfin, notify, views
 from bot.auth import admin_only, current_user, display_name, registered
 from bot.cards import do_cancel, render, run_on_open_job
-from core import accounts, storage
+from core import accounts, layout, storage
 from core import jellyfin as core_jellyfin
 from core import videos as core_videos
 from core.errors import NO_PERMISSION, AppError
@@ -291,6 +291,11 @@ async def on_pm(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User)
         except TelegramError as e:
             log.warning("pm to %s failed: %s", user.name, e)
     await _reply(update, views.done(f"sent to {sent} users"))
+
+
+@admin_only
+async def on_paths(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
+    await _reply(update, views.paths_text(layout.mapping(), layout.problems()))
 
 
 @admin_only

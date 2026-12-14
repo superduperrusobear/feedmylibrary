@@ -107,6 +107,7 @@ ADMIN_USAGE = [
     ("/lease 4h", "default lease"),
     ("/lease no", "default: send only"),
     ("/jf sync", "sync jellyfin now"),
+    ("/paths", "where everything is stored"),
     ("/max 250M", "review larger downloads"),
     ("/max no", "no review"),
     ("/pm <text>", "message everyone"),
@@ -386,3 +387,8 @@ def jellyfin_synced(result) -> dict:
         ("libraries removed", str(result.libraries_removed)),
     ]
     return _html(f"<b>jellyfin synced</b>\n{_mono(_pairs(rows))}")
+
+
+def paths_text(rows: list[tuple[str, str]], problems: list[str]) -> dict:
+    status = "\n".join(f"❌ {escape(problem)}" for problem in problems) or "✅ all writable"
+    return _html(f"<b>paths</b>\n{_mono(_pairs(rows))}\n{status}")

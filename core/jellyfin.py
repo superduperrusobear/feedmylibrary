@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 import requests
 
 import config
-from core import storage
+from core import layout, storage
 from core import videos as core_videos
 from core.errors import AppError
 from database import libraries, users
@@ -70,13 +70,6 @@ def _desired_folders(everyone: list[User]) -> dict[str, tuple[str, str]]:
     for user in _video_users(everyone):
         desired[user.name + VIDEO_SUFFIX] = (HOME_VIDEOS, _video_folder(user))
     return desired
-
-
-def _ensure_local_dirs(everyone: list[User]) -> None:
-    for library in libraries.live():
-        storage.library_root(config.LIBRARY_ROOT, library.name).mkdir(parents=True, exist_ok=True)
-    for user in _video_users(everyone):
-        (config.VIDEO_ROOT / storage.safe(user.name, "user")).mkdir(parents=True, exist_ok=True)
 
 
 def _add_folder(name: str, collection: str, path: str) -> None:
@@ -172,7 +165,7 @@ def sync() -> SyncResult:
         return result
     with _lock:
         everyone = users.everyone()
-        _ensure_local_dirs(everyone)
+        layout.repair()
         ids = _sync_folders(everyone, result)
         _sync_users(everyone, ids, result)
     return result

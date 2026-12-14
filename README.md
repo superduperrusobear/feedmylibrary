@@ -23,7 +23,7 @@ Every user has a private default library named after them. It can be emptied but
 
 ## Videos
 
-Users with video access get a choice of audio or video when they send a link. Videos are private to the user, stored under `VIDEO_ROOT/<user>/`, and leased: when the lease runs out the file is deleted. The user's storage quota covers videos too.
+Users with video access get a choice of audio or video when they send a link. Videos are private to the user, stored under `MEDIA_DIR/videos/<user>/`, and leased: when the lease runs out the file is deleted. The user's storage quota covers videos too.
 
 - `/v` lists your videos as buttons. Each one can be sent to the chat or deleted.
 - The default lease is `VIDEO_LEASE_DEFAULT` (4h) until changed with `/lease`.
@@ -86,18 +86,22 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/u <id> video no lease` | Videos are sent and never kept |
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
 | `/jf sync` | Sync Jellyfin now |
+| `/paths` | Where everything is stored, and whether it is writable |
 | `/log [id]` | Audit log |
 
 Errors are one line, e.g. `❌ insufficient permissions`. Full tracebacks go to the log.
 
 ## Storage
 
+Point the bot at one folder with `MEDIA_DIR` and everything goes inside it:
+
 ```
-LIBRARY_ROOT/<library>/<Artist>/<Album>/<Song>.<native ext>
-VERSIONS_ROOT/<format>/<library>/<Artist>/<Album>/<Song>.<format>
+MEDIA_DIR/music/<library>/<Artist>/<Album>/<Song>.<native ext>
+MEDIA_DIR/videos/<user>/<Video> [<id>].mp4
+MEDIA_DIR/.versions/<format>/<library>/<Artist>/<Album>/<Song>.<format>
 ```
 
-Each library folder can be added to Navidrome as its own library. Downloads are staged in `.incoming` on the same filesystem and moved atomically. New database columns are added automatically on startup.
+On startup the bot checks every folder is writable, exits with a clear message if not, creates any missing library and video folders, and logs where everything is. `/paths` shows the same as admin. Downloads are staged in `.incoming` inside `music/` and `videos/` and moved atomically when complete. New database columns are added automatically.
 
 ## Configuration
 
@@ -108,9 +112,8 @@ Copy `.env.example` to `.env`.
 | `TELEGRAM_TOKEN` | Bot token from @BotFather |
 | `ADMIN_TELEGRAM_ID` | Your Telegram ID. Send `/help` to the bot to see it. |
 | `INVITE_DAYS` | Default invite lifetime |
-| `LIBRARY_ROOT` | Root for native files |
-| `VERSIONS_ROOT` | Root for transcoded copies |
-| `VIDEO_ROOT` | Root for leased videos |
+| `MEDIA_DIR` | The one folder holding `music/`, `videos/` and `.versions/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
+| `LIBRARY_ROOT` / `VIDEO_ROOT` / `VERSIONS_ROOT` | Optional overrides for the folders above |
 | `VIDEO_LEASE_DEFAULT` | Default lease until changed with `/lease` |
 | `TELEGRAM_UPLOAD_LIMIT` | Largest file the bot sends; 50M on the public Bot API |
 | `EXTRA_FORMATS` | Comma-separated: `mp3`, `m4a`, `opus`. Empty to disable. |
@@ -120,9 +123,7 @@ Copy `.env.example` to `.env`.
 | `JELLYFIN_URL` | How the bot reaches Jellyfin. Leave empty to disable the integration |
 | `JELLYFIN_PUBLIC_URL` | Address users open; sent with their login |
 | `JELLYFIN_API_KEY` | API key from the Jellyfin dashboard |
-| `JELLYFIN_MUSIC_PATH` / `JELLYFIN_VIDEO_PATH` | Where Jellyfin sees the music and video folders |
-| `MEDIA_DIR` | Host media folder. The bot writes `music/` and `videos/` inside it; Jellyfin mounts it as `/media` |
-| `VERSIONS_DIR` | Host folder for transcoded copies, kept out of Jellyfin |
+| `JELLYFIN_MEDIA_PATH` | Where Jellyfin sees `MEDIA_DIR`. Defaults to the same path, which is right when both containers mount it at `/media` |
 | `PUID` / `PGID` | User and group the containers run as |
 
 ## Run locally
