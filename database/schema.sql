@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
     video_max_bytes INTEGER,
     video_lease_seconds INTEGER,
     purged_at TEXT,
-    jellyfin_id TEXT
+    jellyfin_id TEXT,
+    jellyfin_video_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS invites (
@@ -33,7 +34,8 @@ CREATE TABLE IF NOT EXISTS libraries (
     public INTEGER NOT NULL DEFAULT 0,
     is_default INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TEXT
+    deleted_at TEXT,
+    jellyfin_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS library_members (

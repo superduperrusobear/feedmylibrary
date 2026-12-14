@@ -86,6 +86,7 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/u <id> video no lease` | Videos are sent and never kept |
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
 | `/jf sync` | Sync Jellyfin now |
+| `/jf accounts` / `/jf link <id> <jellyfin id>` / `/jf unlink <id>` | List Jellyfin accounts, link an existing one, stop managing one |
 | `/paths` | Where everything is stored, and whether it is writable |
 | `/formats mp3` / `/formats no` | Also keep transcoded copies in `.versions/`, or native files only |
 | `/log [id]` | Audit log |

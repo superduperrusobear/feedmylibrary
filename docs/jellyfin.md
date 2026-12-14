@@ -18,16 +18,29 @@ The bot keeps a Jellyfin server in step with its own users and libraries. Every 
 
 Sync runs at startup, after every command that changes something, and every 5 minutes. It is idempotent: it compares what Jellyfin has with what the bot expects and only changes the difference. If Jellyfin is down, the bot keeps working and catches up on the next sync.
 
-What the sync never touches:
+## Ownership
 
-- Jellyfin administrator accounts. The bot admin is expected to use their own Jellyfin admin account.
-- Libraries whose folders are outside `JELLYFIN_MUSIC_PATH` and `JELLYFIN_VIDEO_PATH`, such as your own Movies or TV libraries.
+The bot only ever changes Jellyfin accounts and libraries whose ids it has recorded.
+
+| Thing | Recorded in | How it gets recorded |
+|---|---|---|
+| A user's account | `users.jellyfin_id` | The bot created the account, or the admin ran `/jf link` |
+| A music library | `libraries.jellyfin_id` | The bot created the library |
+| A user's video library | `users.jellyfin_video_id` | The bot created the library |
+
+What follows from that:
+
+- An existing Jellyfin account whose name matches a bot user is left untouched. No duplicate is created, and `/jf sync` reports the clash. The admin can take it over with `/jf link <bot user id> <jellyfin user id>`; `/jf accounts` lists the ids.
+- An existing Jellyfin library whose name matches a bot library is left untouched and reported. The bot library is not added to Jellyfin until the clash is resolved.
+- Libraries are only removed by their recorded id, so libraries you made yourself survive every sync, whatever folder they point at. A bot library renamed in Jellyfin is still recognised and still removed when deleted in the bot.
+- Jellyfin administrator accounts are never changed or linked. The bot admin is expected to use their own Jellyfin admin account.
+- `/jf unlink <bot user id>` stops managing an account and leaves it exactly as it is.
 
 Managed accounts have `EnableAllFolders` off, content deletion off, and are never administrators; the bot's `privileged` role does not make anyone a Jellyfin admin.
 
 New accounts are locked down before the login is sent. Jellyfin gives new accounts access to every library by default, so the bot sets the access list right after creating the account, and if that fails it deletes the account again. The next sync retries; the invite is not used up a second time and no duplicate account is made.
 
-Existing accounts are linked by the stored Jellyfin user id, or by name the first time. A non-admin Jellyfin account that already has a bot user's name is taken over and locked down to that user's libraries.
+Accounts are only ever found by their recorded id, never by name.
 
 ## Setup with Docker
 
@@ -103,13 +116,12 @@ The first sync creates the libraries and an account for every existing user. Eac
 |---|---|---|
 | `/jf` | Everyone | Your Jellyfin address and username |
 | `/jf reset` | Everyone | New password, sent to you |
-| `/jf sync` | Admin | Sync now and show what changed |
+| `/jf sync` | Admin | Sync now and show what changed, including clashes |
+| `/jf accounts` | Admin | Jellyfin accounts with their ids and the bot user each is linked to |
+| `/jf link <bot user id> <jellyfin user id>` | Admin | Manage an existing non-admin account; its access is locked down to that user's libraries on the next sync |
+| `/jf unlink <bot user id>` | Admin | Stop managing an account and leave it as it is |
 
 `/ss` shows `jellyfin on` when the integration is configured.
-
-## Name clashes
-
-The first time a bot user is synced, an existing non-admin Jellyfin account with the same name is linked instead of creating a new one, and from then on it is found by its stored id even if renamed. Rename such an account first if it should not be taken over.
 
 ## API calls used
 

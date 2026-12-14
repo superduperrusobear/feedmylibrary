@@ -18,6 +18,8 @@ MIGRATIONS = (
     ("users", "video_lease_seconds", "INTEGER"),
     ("users", "purged_at", "TEXT"),
     ("users", "jellyfin_id", "TEXT"),
+    ("users", "jellyfin_video_id", "TEXT"),
+    ("libraries", "jellyfin_id", "TEXT"),
 )
 
 

@@ -151,6 +151,64 @@ def test_leaves_unmanaged_things_alone(admin, fake):
     assert all(u["Name"] != "boss" for u in fake.users.values())
 
 
+def test_unrecorded_library_under_music_path_survives(admin, fake):
+    fake.add_folder("Hand Made", "music", "/media/music/handmade")
+    fake.add_folder("All Music", "music", "/media/music")
+    for _ in range(2):
+        result = jellyfin.sync()
+        assert "Hand Made" in fake.folders and "All Music" in fake.folders
+        assert result.libraries_removed == 0
+
+
+def test_same_name_library_is_not_adopted_or_removed(admin, fake):
+    fake.add_folder("mix", "music", "/media/music/someone-elses")
+    original = fake.folder_id("mix")
+    accounts.create_library(admin, "mix", "public")
+    result = jellyfin.sync()
+    assert any("library mix already exists" in conflict for conflict in result.conflicts)
+    assert libraries.by_name("mix").jellyfin_id is None
+    accounts.delete_library(admin, "mix")
+    jellyfin.sync()
+    assert fake.folder_id("mix") == original
+
+
+def test_bot_library_removed_by_recorded_id_even_if_renamed(admin, fake):
+    accounts.create_library(admin, "mix", "public")
+    jellyfin.sync()
+    recorded = libraries.by_name("mix").jellyfin_id
+    assert recorded == fake.folder_id("mix")
+    fake.folders["Renamed In Jellyfin"] = fake.folders.pop("mix")
+    fake.folders["Renamed In Jellyfin"]["Name"] = "Renamed In Jellyfin"
+    assert jellyfin.sync().libraries_added == 0
+    accounts.delete_library(admin, "mix")
+    assert jellyfin.sync().libraries_removed == 1
+    assert "Renamed In Jellyfin" not in fake.folders
+
+
+def test_recreated_library_name_after_delete(admin, fake):
+    accounts.create_library(admin, "mix", "public")
+    jellyfin.sync()
+    first = fake.folder_id("mix")
+    accounts.delete_library(admin, "mix")
+    accounts.create_library(admin, "mix", "private")
+    result = jellyfin.sync()
+    assert result.conflicts == [] and fake.folder_id("mix") != first
+    assert libraries.by_name("mix").jellyfin_id == fake.folder_id("mix")
+
+
+def test_video_library_removed_by_recorded_id(admin, fake):
+    pal = _member(admin, 2, "pal", PRIVILEGED)
+    videos.set_access(admin, pal, False, [])
+    jellyfin.sync()
+    recorded = users.get(pal.id).jellyfin_video_id
+    assert recorded == fake.folder_id("pal videos")
+    fake.add_folder("pal clips", "homevideos", "/media/videos/pal-old")
+    videos.set_access(admin, pal, True, [])
+    jellyfin.sync()
+    assert "pal videos" not in fake.folders and "pal clips" in fake.folders
+    assert users.get(pal.id).jellyfin_video_id is None
+
+
 def test_reset_password(admin, fake):
     pal = _member(admin, 2, "pal", BASIC)
     jellyfin.sync()
@@ -168,12 +226,53 @@ def test_default_library_stays_on_empty(admin, fake):
     assert libraries.default_for(admin.id) is not None
 
 
-def test_stores_id_and_links_existing(admin, fake):
+def test_same_name_account_is_left_untouched(admin, fake):
+    existing = fake.add_user("pal")
+    before = dict(existing["Policy"])
+    pal = _member(admin, 2, "pal", BASIC)
+    result = jellyfin.sync()
+    assert result.created == []
+    assert any("account pal already exists" in conflict for conflict in result.conflicts)
+    assert existing["Policy"] == before
+    assert users.get(pal.id).jellyfin_id is None
+    assert [u["Name"] for u in fake.users.values()].count("pal") == 1
+    accounts.halt(admin, pal)
+    jellyfin.sync()
+    assert existing["Policy"] == before
+    accounts.purge(admin, pal)
+    jellyfin.sync()
+    assert existing["Id"] in fake.users
+
+
+def test_explicit_link_manages_the_account(admin, fake):
     existing = fake.add_user("pal")
     pal = _member(admin, 2, "pal", BASIC)
-    assert jellyfin.sync().created == []
+    jellyfin.link(admin, users.get(pal.id), existing["Id"])
+    result = jellyfin.sync()
+    assert result.conflicts == [] and result.created == []
     assert users.get(pal.id).jellyfin_id == existing["Id"]
     assert existing["Policy"]["EnableAllFolders"] is False
+    assert existing["Policy"]["EnabledFolders"] == [fake.folder_id("pal")]
+    jellyfin.unlink(admin, users.get(pal.id))
+    fake.users[existing["Id"]]["Policy"]["EnableAllFolders"] = True
+    jellyfin.sync()
+    assert existing["Policy"]["EnableAllFolders"] is True
+
+
+def test_link_refuses_admins_and_double_links(admin, fake):
+    boss_account = fake.add_user("owner", admin=True)
+    other = fake.add_user("other")
+    pal = _member(admin, 2, "pal", BASIC)
+    kid = _member(admin, 3, "kid", BASIC)
+    with pytest.raises(AppError, match="cannot link a jellyfin administrator"):
+        jellyfin.link(admin, users.get(pal.id), boss_account["Id"])
+    jellyfin.link(admin, users.get(pal.id), other["Id"])
+    with pytest.raises(AppError, match="already linked"):
+        jellyfin.link(admin, users.get(kid.id), other["Id"])
+    with pytest.raises(AppError, match="insufficient permissions"):
+        jellyfin.link(users.get(pal.id), users.get(kid.id), other["Id"])
+    with pytest.raises(AppError, match="no jellyfin account"):
+        jellyfin.link(admin, users.get(kid.id), "missing")
 
 
 def test_follows_stored_id_after_rename(admin, fake):

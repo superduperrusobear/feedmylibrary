@@ -8,7 +8,7 @@ BASIC = "basic"
 
 COLUMNS = (
     "id, telegram_id, name, role, quota_bytes, limit_count, limit_seconds, created_at, revoked_at, halted_until, "
-    "video_enabled, video_max_bytes, video_lease_seconds, purged_at, jellyfin_id"
+    "video_enabled, video_max_bytes, video_lease_seconds, purged_at, jellyfin_id, jellyfin_video_id"
 )
 ACTIVE_SQL = "(revoked_at IS NULL OR halted_until <= CURRENT_TIMESTAMP)"
 
@@ -30,6 +30,7 @@ class User:
     video_lease_seconds: int | None = None
     purged_at: str | None = None
     jellyfin_id: str | None = None
+    jellyfin_video_id: str | None = None
 
     @property
     def active(self) -> bool:
@@ -77,6 +78,15 @@ def everyone() -> list[User]:
 def set_jellyfin_id(user: User, jellyfin_id: str | None) -> None:
     user.jellyfin_id = jellyfin_id
     db.execute("UPDATE users SET jellyfin_id = ? WHERE id = ?", jellyfin_id, user.id)
+
+
+def set_jellyfin_video_id(user: User, jellyfin_id: str | None) -> None:
+    user.jellyfin_video_id = jellyfin_id
+    db.execute("UPDATE users SET jellyfin_video_id = ? WHERE id = ?", jellyfin_id, user.id)
+
+
+def by_jellyfin_id(jellyfin_id: str) -> User | None:
+    return _one("WHERE jellyfin_id = ?", jellyfin_id)
 
 
 def mark_purged(user: User) -> None:

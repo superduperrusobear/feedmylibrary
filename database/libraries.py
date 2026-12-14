@@ -7,7 +7,7 @@ CONTRIBUTOR = "contributor"
 SUBSCRIBER = "subscriber"
 WRITE_ROLES = (OWNER, CONTRIBUTOR)
 
-COLUMNS = "l.id, l.name, l.owner_id, l.public, l.is_default"
+COLUMNS = "l.id, l.name, l.owner_id, l.public, l.is_default, l.jellyfin_id"
 LIVE = "l.deleted_at IS NULL"
 
 
@@ -18,6 +18,7 @@ class Library:
     owner_id: int
     public: bool
     is_default: bool
+    jellyfin_id: str | None = None
 
 
 def _library(row) -> Library | None:
@@ -122,6 +123,16 @@ def remove_memberships(user_id: int) -> None:
 def set_public(library: Library, public: bool) -> None:
     library.public = public
     db.execute("UPDATE libraries SET public = ? WHERE id = ?", int(public), library.id)
+
+
+def deleted_with_jellyfin() -> list[Library]:
+    rows = db.many(f"SELECT {COLUMNS} FROM libraries l WHERE l.deleted_at IS NOT NULL AND l.jellyfin_id IS NOT NULL")
+    return [_library(row) for row in rows]
+
+
+def set_jellyfin_id(library: Library, jellyfin_id: str | None) -> None:
+    library.jellyfin_id = jellyfin_id
+    db.execute("UPDATE libraries SET jellyfin_id = ? WHERE id = ?", jellyfin_id, library.id)
 
 
 def delete(library: Library) -> None:

@@ -107,6 +107,9 @@ ADMIN_USAGE = [
     ("/lease 4h", "default lease"),
     ("/lease no", "default: send only"),
     ("/jf sync", "sync jellyfin now"),
+    ("/jf accounts", "jellyfin accounts and links"),
+    ("/jf link <id> <jellyfin id>", "manage an existing account"),
+    ("/jf unlink <id>", "stop managing it"),
     ("/paths", "where everything is stored"),
     ("/formats mp3", "also keep mp3 copies"),
     ("/formats no", "native files only"),
@@ -388,7 +391,15 @@ def jellyfin_synced(result) -> dict:
         ("libraries added", str(result.libraries_added)),
         ("libraries removed", str(result.libraries_removed)),
     ]
-    return _html(f"<b>jellyfin synced</b>\n{_mono(_pairs(rows))}")
+    conflicts = "".join(f"\n⚠ {escape(conflict)}" for conflict in result.conflicts)
+    return _html(f"<b>jellyfin synced</b>\n{_mono(_pairs(rows))}{conflicts}")
+
+
+def jellyfin_accounts(rows: list[dict]) -> dict:
+    if not rows:
+        return done("no jellyfin accounts")
+    table = [[r["name"], "admin" if r["admin"] else "user", r["linked"] or EMPTY, r["id"]] for r in rows]
+    return _html(_mono(_columns(["NAME", "TYPE", "BOT USER", "JELLYFIN ID"], table)))
 
 
 def paths_text(rows: list[tuple[str, str]], problems: list[str]) -> dict:
