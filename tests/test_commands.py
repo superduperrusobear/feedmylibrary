@@ -81,3 +81,25 @@ def test_user_self_service_and_permissions(admin, monkeypatch):
         _run(commands.on_user, pal, "sync")
     with pytest.raises(AppError, match="insufficient permissions"):
         _run(commands.on_user, pal, str(admin.id))
+
+
+def test_user_audio_and_video_shorthand_commands(admin):
+    token, _ = accounts.create_invite(admin, BASIC, 7)
+    pal = accounts.join(token, 2, "pal")
+
+    _run(commands.on_user, admin, str(pal.id), "a", "500M")
+    _run(commands.on_user, admin, str(pal.id), "a", "quota", "1G")
+    _run(commands.on_user, admin, str(pal.id), "v", "50m")
+    _run(commands.on_user, admin, str(pal.id), "v", "quota", "200M")
+    updated = users.get(pal.id)
+    assert updated.audio_max_bytes == 500 * 1024**2
+    assert updated.audio_quota_bytes == 1024**3
+    assert updated.video_max_bytes == 50 * 1024**2
+    assert updated.video_quota_bytes == 200 * 1024**2
+
+    _run(commands.on_user, admin, str(pal.id), "a", "no", "limit")
+    _run(commands.on_user, admin, str(pal.id), "a", "no", "quota")
+    _run(commands.on_user, admin, str(pal.id), "v", "no", "limit")
+    _run(commands.on_user, admin, str(pal.id), "v", "no", "quota")
+    cleared = users.get(pal.id)
+    assert (cleared.audio_max_bytes, cleared.audio_quota_bytes, cleared.video_max_bytes, cleared.video_quota_bytes) == (None, None, None, None)

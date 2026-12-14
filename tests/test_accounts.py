@@ -218,6 +218,20 @@ def test_parse_limit(text, expected):
     assert accounts.parse_limit(text) == expected
 
 
+def test_audio_max_size_and_audio_quota(admin):
+    pal = _member(admin, 2, "pal", PRIVILEGED)
+    home = libraries.default_for(pal.id)
+    accounts.set_audio(admin, pal, False, ["50"])
+    job = jobs.create(pal.id, home.id, 1, Track(source_url="u", size=100))
+    with pytest.raises(AppError, match="audio too large"):
+        accounts.save_song(pal, job)
+    accounts.set_audio(admin, pal, False, ["no", "limit"])
+    _saved_song(pal, home)
+    accounts.set_audio(admin, pal, False, ["quota", "100"])
+    with pytest.raises(AppError, match="audio quota exceeded"):
+        accounts.save_song(pal, jobs.create(pal.id, home.id, 1, Track(source_url="u")))
+
+
 def test_download_limit(admin):
     pal = _member(admin, 2, "pal", PRIVILEGED)
     home = libraries.default_for(pal.id)

@@ -160,7 +160,7 @@ LIB_VERBS = {
     "remove": _lib_remove,
 }
 LIB_NEGATABLE = ("sub",)
-USER_NEGATABLE = ("halt", "quota", "limit", "video")
+USER_NEGATABLE = ("halt", "quota", "limit", "a", "audio", "v", "video")
 
 
 @registered
@@ -218,9 +218,12 @@ USER_VERBS = {
     "basic": _user_role("basic"),
     "priv": _user_role("priv"),
     "privileged": _user_role("priv"),
+    "a": accounts.set_audio,
+    "audio": accounts.set_audio,
+    "v": core_videos.set_access,
     "video": core_videos.set_access,
 }
-USER_USAGE = "usage: /u <id> halt, no halt, quota 500M, no quota, limit 15 1d, no limit, basic, priv, video, reset, purge"
+USER_USAGE = "usage: /u <id> halt, quota 500M, limit 15 1d, a 50M, a quota 500M, v, v 50M, v quota 500M, v lease 15d, basic, priv, reset, purge"
 
 
 @registered

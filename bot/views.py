@@ -88,23 +88,20 @@ ADMIN_USAGE = [
     ("/u <id> halt", "halt indefinitely"),
     ("/u <id> halt 15d", "halt once for 15 days"),
     ("/u <id> no halt", "resume"),
-    ("/u <id> quota 500M", "storage quota"),
-    ("/u <id> no quota", "remove quota"),
-    ("/u <id> limit 15 1d", "15 downloads per rolling day"),
-    ("/u <id> limit 5 1d12h", "combined window, m h d w"),
-    ("/u <id> no limit", "remove limit"),
+    ("/u <id> quota 500M", "total storage quota (a + v)"),
+    ("/u <id> no quota", "remove total quota"),
+    ("/u <id> limit 15 1d", "15 downloads/day (a + v)"),
+    ("/u <id> no limit", "remove download limit"),
+    ("/u <id> a 50M", "max size per audio (or a no limit)"),
+    ("/u <id> a quota 500M", "audio storage quota (or a no quota)"),
+    ("/u <id> v / no v", "allow or remove video"),
+    ("/u <id> v 50M", "max size per video (or v no limit)"),
+    ("/u <id> v quota 500M", "video storage quota (or v no quota)"),
+    ("/u <id> v lease 15d", "video lease: 15d, inf, default, no lease"),
     ("/u <id> basic", "make basic"),
     ("/u <id> priv", "make privileged"),
     ("/u <id> reset", "reset user's jellyfin password"),
     ("/u <id> purge", "delete user and files"),
-    ("/u <id> video", "allow video"),
-    ("/u <id> no video", "remove video"),
-    ("/u <id> video limit 300M", "max size per video"),
-    ("/u <id> video no limit", "remove video max"),
-    ("/u <id> video lease 15d", "keep videos 15 days"),
-    ("/u <id> video lease inf", "keep videos forever"),
-    ("/u <id> video no lease", "send only, never kept"),
-    ("/u <id> video lease default", "use the default lease"),
     ("/lease 4h", "default lease"),
     ("/lease no", "default: send only"),
     ("/paths", "where everything is stored"),
@@ -265,6 +262,7 @@ def user_text(row: dict, jellyfin_url: str = "") -> dict:
         ("state", _state(row)),
         ("storage", _storage(row)),
         ("limit", _limit(row)),
+        ("audio", _audio_access(row)),
         ("video", _video_access(row)),
     ]
     if jellyfin_url:
@@ -311,12 +309,25 @@ def review_controls(job_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[_button("✅ Approve", APPROVE, job_id), _button("❌ Reject", REJECT, job_id)]])
 
 
+def _audio_access(row: dict) -> str:
+    parts = []
+    if row.get("audio_max_bytes"):
+        parts.append(f"max {human_size(row['audio_max_bytes'])}")
+    if row.get("audio_quota_bytes"):
+        parts.append(f"quota {human_size(row['audio_quota_bytes'])}")
+    return ", ".join(parts) or EMPTY
+
+
 def _video_access(row: dict) -> str:
     if row["role"] != "admin" and not row["video_enabled"]:
         return "off"
     lease = "default" if row["video_lease_seconds"] is None else lease_label(row["video_lease_seconds"])
-    limit = f", max {human_size(row['video_max_bytes'])}" if row["video_max_bytes"] else ""
-    return f"on, lease {lease}{limit}"
+    parts = ["on", f"lease {lease}"]
+    if row.get("video_max_bytes"):
+        parts.append(f"max {human_size(row['video_max_bytes'])}")
+    if row.get("video_quota_bytes"):
+        parts.append(f"quota {human_size(row['video_quota_bytes'])}")
+    return ", ".join(parts)
 
 
 def _expiry(video: Video) -> str:

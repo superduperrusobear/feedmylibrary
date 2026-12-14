@@ -24,6 +24,7 @@ VIDEO = "video"
 VIDEO_DELETE = "video-delete"
 VIDEO_EXPIRE = "video-expire"
 VIDEO_ACCESS = "video-access"
+AUDIO_ACCESS = "audio-access"
 LEASE = "lease"
 VISIBILITY = "visibility"
 SUBSCRIBE = "sub"
@@ -74,6 +75,10 @@ def take_dirty() -> tuple[set[int], set[int]]:
         _dirty_libraries.clear()
         _dirty_videos.clear()
         return libs, vids
+
+
+def count_since(user_id: int, action: str, since: str) -> int:
+    return db.one("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND action = ? AND created_at >= ?", user_id, action, since)["n"]
 
 
 def recent(limit: int, user_id: int | None = None) -> list[dict]:

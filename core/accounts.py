@@ -283,12 +283,24 @@ def used_bytes(user_id: int) -> int:
     return jobs.used_bytes(user_id) + videos.used_bytes(user_id)
 
 
-def require_quota(user: User, incoming: int = 0) -> None:
-    used = used_bytes(user.id)
-    if user.quota_bytes is None:
+def _check_quota(used: int, quota: int | None, incoming: int, label: str = "quota") -> None:
+    if quota is None:
         return
-    if (used + incoming > user.quota_bytes) if incoming else (used >= user.quota_bytes):
-        raise AppError(f"quota exceeded {storage.human_size(used)} / {storage.human_size(user.quota_bytes)} used")
+    if (used + incoming > quota) if incoming else (used >= quota):
+        raise AppError(f"{label} exceeded {storage.human_size(used)} / {storage.human_size(quota)} used")
+
+
+def require_quota(user: User, incoming: int = 0, media: str | None = None) -> None:
+    _check_quota(used_bytes(user.id), user.quota_bytes, incoming)
+    if media == "audio":
+        _check_quota(jobs.used_bytes(user.id), user.audio_quota_bytes, incoming, "audio quota")
+    elif media == "video":
+        _check_quota(videos.used_bytes(user.id), user.video_quota_bytes, incoming, "video quota")
+
+
+def _require_audio_size(user: User, size: int) -> None:
+    if user.audio_max_bytes and size > user.audio_max_bytes:
+        raise AppError(f"audio too large {storage.human_size(size)}, max {storage.human_size(user.audio_max_bytes)}")
 
 
 def remove_video(video: videos.Video, status: str) -> None:
@@ -296,10 +308,11 @@ def remove_video(video: videos.Video, status: str) -> None:
     videos.set_status(video, status)
 
 
-def _require_limit(user: User) -> None:
+def require_limit(user: User) -> None:
     if not user.limit_count:
         return
-    used = jobs.downloads_since(user.id, db.ago(user.limit_seconds))
+    since = db.ago(user.limit_seconds)
+    used = jobs.downloads_since(user.id, since) + audit.count_since(user.id, audit.VIDEO, since)
     if used >= user.limit_count:
         raise AppError(f"limit reached {used} / {user.limit_count} per {window_label(user.limit_seconds)}")
 
@@ -322,10 +335,15 @@ def review(admin: User, job: Job | None, approve: bool) -> tuple[Job, User]:
     return job, owner
 
 
-def remaining_quota(user: User) -> int | None:
-    if user.quota_bytes is None:
-        return None
-    return max(0, user.quota_bytes - used_bytes(user.id))
+def remaining_quota(user: User, media: str | None = None) -> int | None:
+    caps = []
+    if user.quota_bytes is not None:
+        caps.append(max(0, user.quota_bytes - used_bytes(user.id)))
+    if media == "audio" and user.audio_quota_bytes is not None:
+        caps.append(max(0, user.audio_quota_bytes - jobs.used_bytes(user.id)))
+    if media == "video" and user.video_quota_bytes is not None:
+        caps.append(max(0, user.video_quota_bytes - videos.used_bytes(user.id)))
+    return min(caps) if caps else None
 
 
 def save_song(user: User, job: Job, reviewed: bool = False) -> Path:
@@ -335,14 +353,18 @@ def save_song(user: User, job: Job, reviewed: bool = False) -> Path:
     user = users.get(user.id)
     if user is None or not user.active:
         raise AppError(NO_PERMISSION)
-    require_quota(user, job.track.size)
-    _require_limit(user)
+    _require_audio_size(user, job.track.size)
+    require_quota(user, job.track.size, media="audio")
+    require_limit(user)
     if not reviewed:
         _require_review(job)
-    cap = remaining_quota(user)
+    caps = [c for c in (user.audio_max_bytes, remaining_quota(user, "audio")) if c is not None]
+    cap = min(caps) if caps else None
     path = pipeline.save(job.track, library.name, max_filesize=cap) if cap is not None else pipeline.save(job.track, library.name)
     try:
-        require_quota(user, path.stat().st_size)
+        actual = path.stat().st_size
+        _require_audio_size(user, actual)
+        require_quota(user, actual, media="audio")
     except AppError:
         storage.remove(path)
         raise
@@ -412,6 +434,41 @@ def set_limit(admin: User, target: User | None, text: str | None) -> None:
         raise AppError("usage: /u <id> limit 15 1d, or 5 1d12h, or 3 30m")
     users.set_limit(target, *(limit or (None, None)))
     audit.log(admin.id, audit.LIMIT, f"{target.name}: {text or 'none'}")
+
+
+def set_audio(admin: User, target: User | None, negate: bool, params: list[str]) -> None:
+    target = require_target(admin, target, allow_admin=True)
+    words = [word.lower() for word in params]
+    if negate and words:
+        raise AppError("usage: /u <id> a 50M, a no limit, a quota 500M, a no quota")
+    if negate:
+        users.set_fields(target, audio_max_bytes=None)
+        detail = "no limit"
+    elif words in (["no"], ["no", "limit"], ["limit", "no"]):
+        users.set_fields(target, audio_max_bytes=None)
+        detail = "no limit"
+    elif words in (["no", "quota"], ["quota", "no"]):
+        users.set_fields(target, audio_quota_bytes=None)
+        detail = "no quota"
+    elif words[:1] == ["quota"] and len(words) > 1:
+        size = storage.parse_size("".join(words[1:]))
+        if not size:
+            raise AppError("usage: /u <id> a quota 500M, or a no quota")
+        users.set_fields(target, audio_quota_bytes=size)
+        detail = f"quota {storage.human_size(size)}"
+    elif words[:1] == ["limit"] and len(words) > 1:
+        size = storage.parse_size("".join(words[1:]))
+        if not size:
+            raise AppError("usage: /u <id> a 50M, or a no limit")
+        users.set_fields(target, audio_max_bytes=size)
+        detail = f"limit {storage.human_size(size)}"
+    elif words and storage.parse_size("".join(words)):
+        size = storage.parse_size("".join(words))
+        users.set_fields(target, audio_max_bytes=size)
+        detail = f"limit {storage.human_size(size)}"
+    else:
+        raise AppError("usage: /u <id> a 50M, a no limit, a quota 500M, a no quota")
+    audit.log(admin.id, audit.AUDIO_ACCESS, f"{target.name}: {detail}")
 
 
 def set_role(admin: User, target: User | None, word: str) -> str:

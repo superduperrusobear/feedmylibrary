@@ -8,7 +8,8 @@ BASIC = "basic"
 
 COLUMNS = (
     "id, telegram_id, name, role, quota_bytes, limit_count, limit_seconds, created_at, revoked_at, halted_until, "
-    "video_enabled, video_max_bytes, video_lease_seconds, purged_at, jellyfin_id, jellyfin_video_id"
+    "video_enabled, video_max_bytes, video_quota_bytes, video_lease_seconds, audio_max_bytes, audio_quota_bytes, "
+    "purged_at, jellyfin_id, jellyfin_video_id"
 )
 ACTIVE_SQL = "(revoked_at IS NULL OR halted_until <= CURRENT_TIMESTAMP)"
 
@@ -27,7 +28,10 @@ class User:
     halted_until: str | None = None
     video_enabled: int = 0
     video_max_bytes: int | None = None
+    video_quota_bytes: int | None = None
     video_lease_seconds: int | None = None
+    audio_max_bytes: int | None = None
+    audio_quota_bytes: int | None = None
     purged_at: str | None = None
     jellyfin_id: str | None = None
     jellyfin_video_id: str | None = None
@@ -108,9 +112,12 @@ def set_limit(user: User, count: int | None, seconds: int | None) -> None:
     db.execute("UPDATE users SET limit_count = ?, limit_seconds = ? WHERE id = ?", count, seconds, user.id)
 
 
-def set_video(user: User, **columns) -> None:
+def set_fields(user: User, **columns) -> None:
     assignments = ", ".join(f"{key} = ?" for key in columns)
     db.execute(f"UPDATE users SET {assignments} WHERE id = ?", *columns.values(), user.id)
+
+
+set_video = set_fields
 
 
 def set_role(user: User, role: str) -> None:

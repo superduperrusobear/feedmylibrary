@@ -62,13 +62,32 @@ def test_infinite_lease(admin, pal, fake_download):
 
 def test_video_limit_and_shared_quota(admin, pal, fake_download):
     videos.set_access(admin, pal, False, [])
-    videos.set_access(admin, pal, False, ["limit", "500"])
+    videos.set_access(admin, pal, False, ["500"])
     with pytest.raises(AppError, match="video too large"):
         videos.fetch(pal, "u")
     videos.set_access(admin, pal, False, ["no", "limit"])
+    videos.set_access(admin, pal, False, ["quota", "900"])
+    with pytest.raises(AppError, match="video quota exceeded"):
+        videos.fetch(pal, "u")
+    videos.set_access(admin, pal, False, ["no", "quota"])
     accounts.set_quota(admin, pal, "900")
     with pytest.raises(AppError, match="quota exceeded"):
         videos.fetch(pal, "u")
+
+
+def test_rolling_download_limit_covers_videos_and_audio(admin, pal, fake_download):
+    videos.set_access(admin, pal, False, [])
+    videos.set_access(admin, pal, False, ["no", "lease"])
+    accounts.set_limit(admin, pal, "1 1d")
+    fetched = videos.fetch(pal, "u")
+    fetched.path.unlink(missing_ok=True)
+    with pytest.raises(AppError, match="limit reached 1 / 1 per 1d"):
+        videos.fetch(pal, "u")
+    from core.models import Track
+    from database import libraries
+    job = jobs.create(pal.id, libraries.default_for(pal.id).id, 1, Track(source_url="u"))
+    with pytest.raises(AppError, match="limit reached 1 / 1 per 1d"):
+        accounts.save_song(pal, job)
 
 
 def test_actual_downloaded_size_enforces_quota(admin, pal, monkeypatch):

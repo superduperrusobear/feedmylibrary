@@ -11,7 +11,10 @@ CREATE TABLE IF NOT EXISTS users (
     halted_until TEXT,
     video_enabled INTEGER NOT NULL DEFAULT 0,
     video_max_bytes INTEGER,
+    video_quota_bytes INTEGER,
     video_lease_seconds INTEGER,
+    audio_max_bytes INTEGER,
+    audio_quota_bytes INTEGER,
     purged_at TEXT,
     jellyfin_id TEXT,
     jellyfin_video_id TEXT

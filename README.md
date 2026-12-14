@@ -76,17 +76,19 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/u <id>` | One user (including Jellyfin status) |
 | `/u <id> halt` / `no halt` | Halt indefinitely or resume; files are kept |
 | `/u <id> halt 15d` | Halt once for 15 days, then access returns on its own |
-| `/u <id> quota 500M` / `no quota` | Storage quota |
-| `/u <id> limit 15 1d` / `no limit` | At most 15 downloads in any rolling window. Windows combine `m h d w`: `30m`, `1d12h`. A trailing `r` is accepted; limits always recur |
+| `/u <id> quota 500M` / `no quota` | Total storage quota (audio + video) |
+| `/u <id> limit 15 1d` / `no limit` | At most 15 downloads (audio + video) in any rolling window (`m h d w`, e.g. `30m`, `1d12h`) |
+| `/u <id> a 50M` / `a no limit` | Max file size per audio download (`a` or `audio`) |
+| `/u <id> a quota 500M` / `a no quota` | Audio-only storage quota |
+| `/u <id> v` / `no v` | Allow or remove video (`v` or `video`) |
+| `/u <id> v 50M` / `v no limit` | Max file size per video download |
+| `/u <id> v quota 500M` / `v no quota` | Video-only storage quota |
+| `/u <id> v lease 15d` / `inf` / `default` / `no lease` | Retention lease for that user's videos (`no lease` = send only) |
 | `/u <id> basic` / `priv` | Change role |
 | `/u <id> reset` | Reset a user's Jellyfin password |
 | `/u <id> purge` | Delete the user, their libraries and every song they added |
 | `/max 250M` / `/max no` | Downloads larger than this wait for admin approval |
 | `/pm <text>` | Message every user. Send a photo with `/pm <text>` as caption to include it |
-| `/u <id> video` / `no video` | Allow or remove video |
-| `/u <id> video limit 300M` / `video no limit` | Max size per video |
-| `/u <id> video lease 15d` / `lease inf` / `lease default` | Lease for that user's videos |
-| `/u <id> video no lease` | Videos are sent and never kept |
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
 | `/paths` | Where everything is stored, and whether it is writable |
 | `/log [id]` | Audit log |
