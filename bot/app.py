@@ -33,6 +33,7 @@ COMMANDS = {
     ("v", "videos"): videos.on_videos,
     ("jf", "jellyfin"): registered(jellyfin.on_jellyfin),
     ("paths",): commands.on_paths,
+    ("formats",): commands.on_formats,
     ("log",): commands.on_log,
 }
 PM_CAPTION = r"^/pm(\s|$)"

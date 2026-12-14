@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from core import pipeline, storage
+from core import downloader, pipeline, storage
 from core.errors import NO_PERMISSION, AppError
 from database import audit, db, invites, jobs, libraries, requests, settings, users, videos
 from database.jobs import Job
@@ -17,6 +17,7 @@ UNIT_RE = re.compile(UNIT_PART, re.I)
 WINDOWS = (("w", 604800), ("d", 86400), ("h", 3600), ("m", 60))
 RECURRING_FLAG = "r"
 MAX_INVITE_DAYS = 365
+DEFAULT_INVITE_DAYS = 7
 VISIBILITY = {"pub": True, "public": True, "priv": False, "private": False}
 ROLES = {"basic": BASIC, "priv": PRIVILEGED, "privileged": PRIVILEGED}
 
@@ -263,6 +264,21 @@ def window_label(seconds: int) -> str:
     return "".join(parts) or "0m"
 
 
+def extra_formats() -> tuple[str, ...]:
+    value = settings.get(settings.EXTRA_FORMATS)
+    return tuple(value.split(",")) if value else ()
+
+
+def set_extra_formats(admin: User, words: list[str]) -> tuple[str, ...]:
+    formats = tuple(dict.fromkeys(word.lower().strip(",") for word in words))
+    unknown = [fmt for fmt in formats if fmt not in downloader.CODECS]
+    if unknown:
+        raise AppError(f"usage: /formats {' '.join(downloader.CODECS)}, or /formats no")
+    settings.put(settings.EXTRA_FORMATS, ",".join(formats) or None)
+    audit.log(admin.id, audit.FORMATS, ", ".join(formats) or "none")
+    return formats
+
+
 def max_size() -> int | None:
     value = settings.get(settings.MAX_SIZE)
     return int(value) if value else None
@@ -329,7 +345,7 @@ def save_song(user: User, job: Job, reviewed: bool = False) -> list[Path]:
     _require_limit(user)
     if not reviewed:
         _require_review(user, job)
-    paths = pipeline.save(job.track, library.name)
+    paths = pipeline.save(job.track, library.name, extra_formats())
     jobs.set_saved(job, paths)
     audit.log(user.id, audit.SAVE, describe(job))
     return paths

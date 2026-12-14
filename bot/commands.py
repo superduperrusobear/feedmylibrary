@@ -4,7 +4,6 @@ from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
-import config
 from bot import jellyfin, notify, views
 from bot.auth import admin_only, current_user, display_name, registered
 from bot.cards import do_cancel, render, run_on_open_job
@@ -192,7 +191,7 @@ async def on_unsub(update: Update, context: ContextTypes.DEFAULT_TYPE, user: Use
 async def on_invite(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
     args = context.args
     role = args[0].lower() if args else BASIC
-    days = db.as_id(args[1]) if len(args) > 1 else config.INVITE_DAYS
+    days = db.as_id(args[1]) if len(args) > 1 else accounts.DEFAULT_INVITE_DAYS
     token, _ = accounts.create_invite(user, role, days or 0)
     await _reply(update, views.invite_text(context.bot.username, token))
 
@@ -291,6 +290,15 @@ async def on_pm(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User)
         except TelegramError as e:
             log.warning("pm to %s failed: %s", user.name, e)
     await _reply(update, views.done(f"sent to {sent} users"))
+
+
+@admin_only
+async def on_formats(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
+    args = context.args
+    if args:
+        accounts.set_extra_formats(admin, [] if args[0].lower() in OFF_WORDS else args)
+    formats = accounts.extra_formats()
+    await _reply(update, views.done(f"extra formats {', '.join(formats)}" if formats else "extra formats none"))
 
 
 @admin_only

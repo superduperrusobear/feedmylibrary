@@ -30,18 +30,13 @@ def _remote(name: str, media_path: str, local: Path, media: Path | None, sub: st
 
 TELEGRAM_TOKEN = _env("TELEGRAM_TOKEN")
 ADMIN_TELEGRAM_ID = int(_env("ADMIN_TELEGRAM_ID", "0"))
-INVITE_DAYS = int(_env("INVITE_DAYS", "7"))
 
 MEDIA_DIR = Path(_env("MEDIA_DIR")) if _env("MEDIA_DIR") else None
 LIBRARY_ROOT = _root("LIBRARY_ROOT", MEDIA_DIR, MUSIC_DIR_NAME, "library")
 VIDEO_ROOT = _root("VIDEO_ROOT", MEDIA_DIR, VIDEO_DIR_NAME, "videos")
 VERSIONS_ROOT = _root("VERSIONS_ROOT", MEDIA_DIR, VERSIONS_DIR_NAME, "versions")
 DB_PATH = Path(_env("DB_PATH", "data/feedmylibrary.db"))
-EXTRA_FORMATS = tuple(f.strip().lower() for f in _env("EXTRA_FORMATS").split(",") if f.strip())
 
-VIDEO_LEASE_DEFAULT = _env("VIDEO_LEASE_DEFAULT", "4h")
-TELEGRAM_UPLOAD_LIMIT = _env("TELEGRAM_UPLOAD_LIMIT", "50M")
-MB_MIN_SCORE = int(_env("MB_MIN_SCORE", "85"))
 USER_AGENT = _env("USER_AGENT", "feedmylibrary/0.1")
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")

@@ -11,7 +11,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LIBRARY_ROOT", tmp_path / "library")
     monkeypatch.setattr(config, "VERSIONS_ROOT", tmp_path / "versions")
     monkeypatch.setattr(config, "VIDEO_ROOT", tmp_path / "videos")
-    monkeypatch.setattr(config, "EXTRA_FORMATS", ("mp3",))
     db.init()
     return tmp_path
 

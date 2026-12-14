@@ -108,6 +108,8 @@ ADMIN_USAGE = [
     ("/lease no", "default: send only"),
     ("/jf sync", "sync jellyfin now"),
     ("/paths", "where everything is stored"),
+    ("/formats mp3", "also keep mp3 copies"),
+    ("/formats no", "native files only"),
     ("/max 250M", "review larger downloads"),
     ("/max no", "no review"),
     ("/pm <text>", "message everyone"),

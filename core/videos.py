@@ -12,6 +12,7 @@ INFINITE = -1
 NO_LEASE = 0
 INFINITE_WORDS = ("inf", "infinite", "forever")
 DEFAULT_WORD = "default"
+DEFAULT_LEASE = "4h"
 
 
 @dataclass
@@ -35,7 +36,7 @@ def default_lease() -> int:
     value = settings.get(settings.VIDEO_LEASE)
     if value is not None:
         return int(value)
-    return parse_lease(config.VIDEO_LEASE_DEFAULT) or NO_LEASE
+    return parse_lease(DEFAULT_LEASE) or NO_LEASE
 
 
 def set_default_lease(admin: User, text: str | None) -> int:

@@ -16,6 +16,7 @@ ITUNES_URL = "https://itunes.apple.com/search"
 RELEASE_TYPES = {"Album", "EP", "Single"}
 RETRIES = 3
 SIMILARITY = 0.85
+MB_MIN_SCORE = 85
 BYTES_PER_KBIT = 125
 
 JUNK = re.compile(
@@ -116,7 +117,7 @@ def musicbrainz(track: Track) -> dict | None:
     if track.artist:
         query += f" AND artist:{_quote(track.artist)}"
     recordings = _throttled_get(MB_URL, query=query, fmt="json", limit=5).json().get("recordings", [])
-    if not recordings or int(recordings[0].get("score", 0)) < config.MB_MIN_SCORE:
+    if not recordings or int(recordings[0].get("score", 0)) < MB_MIN_SCORE:
         return None
     recording = recordings[0]
     release = pick_release(recording.get("releases", []))

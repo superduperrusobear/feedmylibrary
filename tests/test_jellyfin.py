@@ -65,6 +65,8 @@ def fake(env, monkeypatch):
     server = FakeJellyfin()
     monkeypatch.setattr(config, "JELLYFIN_URL", "http://jellyfin:8096")
     monkeypatch.setattr(config, "JELLYFIN_API_KEY", "key")
+    monkeypatch.setattr(config, "JELLYFIN_MUSIC_PATH", "/media/music")
+    monkeypatch.setattr(config, "JELLYFIN_VIDEO_PATH", "/media/videos")
     monkeypatch.setattr(jellyfin, "_call", lambda method, path, **kw: server(method, path, kw.get("params"), kw.get("json")))
     return server
 

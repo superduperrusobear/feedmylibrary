@@ -20,7 +20,7 @@ def cover(track: Track) -> bytes:
 
 
 def library_roots(library: str) -> list[Path]:
-    bases = [config.LIBRARY_ROOT, *(config.VERSIONS_ROOT / fmt for fmt in config.EXTRA_FORMATS)]
+    bases = [config.LIBRARY_ROOT, *(config.VERSIONS_ROOT / fmt for fmt in downloader.CODECS)]
     return [storage.library_root(base, library) for base in bases]
 
 
@@ -29,13 +29,13 @@ def _publish(file: Path, root: Path, track: Track, art: bytes | None) -> Path:
     return storage.commit(file, storage.target(root, track, file.suffix))
 
 
-def save(track: Track, library: str) -> list[Path]:
+def save(track: Track, library: str, formats: tuple[str, ...] = ()) -> list[Path]:
     art = artwork.fetch(track.art_url) if track.art_url else None
     with stage("download"):
         native = downloader.download(track.source_url, storage.staging(config.LIBRARY_ROOT))
     outputs = [(native, storage.library_root(config.LIBRARY_ROOT, library))]
     try:
-        for fmt in config.EXTRA_FORMATS:
+        for fmt in formats:
             if native.suffix == f".{fmt}":
                 continue
             base = config.VERSIONS_ROOT / fmt

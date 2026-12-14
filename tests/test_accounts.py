@@ -20,7 +20,7 @@ def _saved_song(user, library, title="Song"):
     track = Track(source_url="u", artist="Artist", album="Album", title=title)
     job = jobs.create(user.id, library.id, 1, track)
     paths = []
-    for root in pipeline.library_roots(library.name):
+    for root in pipeline.library_roots(library.name)[:2]:
         path = storage.target(root, track, ".opus")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x" * 100)
@@ -315,3 +315,13 @@ def test_kick_keeps_listening_remove_takes_it(admin):
     assert libraries.member_role(secret.id, pal.id) is None
     with pytest.raises(AppError, match="cannot remove the owner"):
         accounts.remove_member(admin, "secret", admin)
+
+
+def test_extra_formats_setting(admin):
+    assert accounts.extra_formats() == ()
+    assert accounts.set_extra_formats(admin, ["mp3", "m4a"]) == ("mp3", "m4a")
+    assert accounts.extra_formats() == ("mp3", "m4a")
+    with pytest.raises(AppError, match="usage"):
+        accounts.set_extra_formats(admin, ["wav"])
+    accounts.set_extra_formats(admin, [])
+    assert accounts.extra_formats() == ()

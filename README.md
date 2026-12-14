@@ -26,9 +26,9 @@ Every user has a private default library named after them. It can be emptied but
 Users with video access get a choice of audio or video when they send a link. Videos are private to the user, stored under `MEDIA_DIR/videos/<user>/`, and leased: when the lease runs out the file is deleted. The user's storage quota covers videos too.
 
 - `/v` lists your videos as buttons. Each one can be sent to the chat or deleted.
-- The default lease is `VIDEO_LEASE_DEFAULT` (4h) until changed with `/lease`.
+- The default lease is 4h until changed with `/lease`.
 - With no lease, the video is sent to the chat and not kept.
-- Videos prefer H.264 + AAC at up to 1080p so they play everywhere. Telegram bots can only upload `TELEGRAM_UPLOAD_LIMIT` (50M); a local Bot API server raises that to 2000M.
+- Videos prefer H.264 + AAC at up to 1080p so they play everywhere. Telegram bots can only upload 50M; larger videos stay on the server.
 
 ## Jellyfin
 
@@ -87,6 +87,7 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
 | `/jf sync` | Sync Jellyfin now |
 | `/paths` | Where everything is stored, and whether it is writable |
+| `/formats mp3` / `/formats no` | Also keep transcoded copies in `.versions/`, or native files only |
 | `/log [id]` | Audit log |
 
 Errors are one line, e.g. `❌ insufficient permissions`. Full tracebacks go to the log.
@@ -105,20 +106,15 @@ On startup the bot checks every folder is writable, exits with a clear message i
 
 ## Configuration
 
-Copy `.env.example` to `.env`.
+Copy `.env.example` to `.env`. It only holds what the bot cannot know on its own; everything else (leases, limits, quotas, extra formats, max size) is set by the admin in Telegram.
 
 | Variable | Description |
 |---|---|
 | `TELEGRAM_TOKEN` | Bot token from @BotFather |
 | `ADMIN_TELEGRAM_ID` | Your Telegram ID. Send `/help` to the bot to see it. |
-| `INVITE_DAYS` | Default invite lifetime |
 | `MEDIA_DIR` | The one folder holding `music/`, `videos/` and `.versions/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
 | `LIBRARY_ROOT` / `VIDEO_ROOT` / `VERSIONS_ROOT` | Optional overrides for the folders above |
-| `VIDEO_LEASE_DEFAULT` | Default lease until changed with `/lease` |
-| `TELEGRAM_UPLOAD_LIMIT` | Largest file the bot sends; 50M on the public Bot API |
-| `EXTRA_FORMATS` | Comma-separated: `mp3`, `m4a`, `opus`. Empty to disable. |
 | `DB_PATH` | SQLite database |
-| `MB_MIN_SCORE` | Minimum MusicBrainz match score (0-100) |
 | `USER_AGENT` | MusicBrainz requires a contact URL or email |
 | `JELLYFIN_URL` | How the bot reaches Jellyfin. Leave empty to disable the integration |
 | `JELLYFIN_PUBLIC_URL` | Address users open; sent with their login |
