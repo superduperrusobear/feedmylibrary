@@ -1,6 +1,6 @@
 # feedmylibrary
 
-Telegram bot that takes links from any site yt-dlp supports (YouTube, SoundCloud, Vimeo, X, TikTok, Bandcamp and 1000+ more), tags them via MusicBrainz and iTunes, and files them into per-user music libraries for Navidrome or Jellyfin.
+Telegram bot that takes links from any site yt-dlp supports (YouTube, SoundCloud, Vimeo, X, TikTok, Bandcamp and 1000+ more), tags them via iTunes, Deezer and MusicBrainz, and files them into per-user music libraries for Navidrome or Jellyfin.
 
 ## Roles
 

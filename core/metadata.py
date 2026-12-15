@@ -13,20 +13,80 @@ from core.models import Track
 MB_URL = "https://musicbrainz.org/ws/2/recording"
 CAA_URL = "https://coverartarchive.org/release/{}/front-1200"
 ITUNES_URL = "https://itunes.apple.com/search"
-RELEASE_TYPES = {"Album", "EP", "Single"}
+DEEZER_URL = "https://api.deezer.com/search"
+DEEZER_ALBUM_URL = "https://api.deezer.com/album/{}"
+
+RELEASE_PRIORITY = {"Album": 3, "EP": 2, "Single": 1}
 RETRIES = 3
-SIMILARITY = 0.85
-MB_MIN_SCORE = 85
+SIMILARITY = 0.80
+MIN_MATCH_SCORE = 0.72
+MB_MIN_SCORE = 75
 BYTES_PER_KBIT = 125
+ENRICH_FIELDS = ("title", "artist", "album", "genre", "art_url")
 
 JUNK = re.compile(
-    r"\s*[\(\[][^\)\]]*\b(?:official|video|audio|lyrics?|visuali[sz]er|hq|hd|4k|free download)\b[^\)\]]*[\)\]]",
+    r"\s*[\(\[][^\)\]]*\b(?:"
+    r"official|music\s*video|lyric\s*video|lyrics?|audio|video|visuali[sz]er|"
+    r"m/?v|hq|hd|4k|8k|uhd|free\s+download|out\s+now|exclusive|premiere|"
+    r"explicit|clean\s+version|full\s+(?:song|audio|track|version)|"
+    r"prod\.?\b|dir\.?\b|shot\s+by\b|w/?\s*lyrics|with\s+lyrics"
+    r")[^\)\]]*[\)\]]",
     re.I,
 )
-UPLOADER_JUNK = re.compile(r"\s*(?:-\s*topic|vevo|official)$", re.I)
+TRAILING_PIPE = re.compile(
+    r"\s*(?:\||//)\s*(?:official|lyrics?|audio|video|music\s*video|4k|hd|hq|vevo|worldstar|lyrical\s+lemonade).*$",
+    re.I,
+)
+FEAT_BRACKET = re.compile(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|w/)\s+[^\)\]]+[\)\]]", re.I)
+FEAT_TRAILING = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.+$", re.I)
+PROD_TRAILING = re.compile(r"\s+(?:prod\.?\s+by|prod\.?)\s+.+$", re.I)
+ALBUM_SUFFIX = re.compile(r"\s*-\s*(?:single|ep)$", re.I)
+UPLOADER_JUNK = re.compile(r"\s*(?:-\s*topic|vevo|official|music)$", re.I)
 SEPARATOR = re.compile(r"\s+[-–—]\s+")
+QUOTED_TITLE = re.compile(r'^([^"“”\-–—]{1,60}?)\s+["“]([^"“”]{1,120})["”]')
 BRACKETS = re.compile(r"[\(\[].*?[\)\]]")
 NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+VARIANT_WORDS = (
+    "remix",
+    "live",
+    "acoustic",
+    "instrumental",
+    "karaoke",
+    "tribute",
+    "cover",
+    "sped up",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "8d",
+    "radio edit",
+    "a cappella",
+    "acapella",
+    "lullaby",
+    "piano version",
+    "lo-fi",
+    "lofi",
+)
+COMPILATION_WORDS = ("greatest hits", "compilation", "best of", "now that's what i call", "anthology", "top hits")
+JUNK_TAGS = {
+    "seen live",
+    "favorite",
+    "favorites",
+    "favourite",
+    "favourites",
+    "american",
+    "british",
+    "uk",
+    "usa",
+    "canadian",
+    "english",
+    "male vocalists",
+    "female vocalists",
+    "under 2000 listeners",
+    "my music",
+    "spotify",
+}
 
 log = logging.getLogger(__name__)
 session = requests.Session()
@@ -36,18 +96,46 @@ _last_call = 0.0
 
 
 def clean(text: str) -> str:
-    return " ".join(JUNK.sub("", text).split())
+    text = JUNK.sub("", text)
+    text = TRAILING_PIPE.sub("", text)
+    return " ".join(text.split())
+
+
+def clean_query(text: str) -> str:
+    text = clean(text)
+    text = FEAT_BRACKET.sub("", text)
+    text = FEAT_TRAILING.sub("", text)
+    text = PROD_TRAILING.sub("", text)
+    return " ".join(text.split())
+
+
+def clean_album(text: str) -> str:
+    return ALBUM_SUFFIX.sub("", text.strip()).strip()
 
 
 def normalize(text: str) -> str:
-    return NON_ALNUM.sub(" ", BRACKETS.sub("", text.lower())).strip()
+    text = FEAT_TRAILING.sub("", BRACKETS.sub("", text.lower()))
+    return NON_ALNUM.sub(" ", text).strip()
+
+
+def _text_score(a: str, b: str) -> float:
+    na, nb = normalize(a), normalize(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    ta, tb = na.split(), nb.split()
+    sa, sb = set(ta), set(tb)
+    if sa <= sb or sb <= sa:
+        overlap = min(len(sa), len(sb)) / max(len(sa), len(sb))
+        return 0.85 + 0.14 * overlap
+    seq = SequenceMatcher(None, na, nb).ratio()
+    jaccard = len(sa & sb) / len(sa | sb)
+    return max(seq, jaccard)
 
 
 def similar(a: str, b: str) -> bool:
-    a, b = normalize(a), normalize(b)
-    if not a or not b:
-        return False
-    return a in b or b in a or SequenceMatcher(None, a, b).ratio() >= SIMILARITY
+    return _text_score(a, b) >= SIMILARITY
 
 
 def estimate_size(info: dict) -> int:
@@ -66,17 +154,201 @@ def from_source(info: dict) -> Track:
         if len(parts) == 2:
             artist, title = parts
         else:
-            artist = UPLOADER_JUNK.sub("", info.get("uploader") or "").strip()
+            quoted = QUOTED_TITLE.match(title)
+            if quoted:
+                artist, title = quoted.group(1).strip(), quoted.group(2).strip()
+            else:
+                artist = UPLOADER_JUNK.sub("", info.get("uploader") or "").strip()
     return Track(
         source_url=info["webpage_url"],
         title=title,
         artist=artist,
-        album=info.get("album") or "",
+        album=clean_album(info.get("album") or ""),
         genre=info.get("genre") or "",
         art_url=info.get("thumbnail") or "",
         duration=int(info.get("duration") or 0),
         size=estimate_size(info),
     )
+
+
+def _variants(text: str) -> set[str]:
+    low = text.lower()
+    return {word for word in VARIANT_WORDS if re.search(rf"\b{re.escape(word)}\b", low)}
+
+
+def _duration_bonus(target: int, candidate: int) -> float:
+    if not target or not candidate:
+        return 0.0
+    diff = abs(target - candidate)
+    if diff <= 5:
+        return 0.14
+    if diff <= 15:
+        return 0.08
+    if diff <= 35:
+        return 0.02
+    ratio = max(target, candidate) / max(1, min(target, candidate))
+    if diff > 60 and ratio > 1.5:
+        return -0.25
+    return -0.08
+
+
+def score_candidate(track: Track, title: str, artist: str, album: str = "", duration: int = 0) -> float:
+    title_score = _text_score(track.title, title)
+    if title_score < 0.65:
+        return 0.0
+    if track.artist:
+        artist_score = _text_score(track.artist, artist)
+        # Also handle swapped Title - Artist or artist embedded inside a raw title
+        swapped_title = _text_score(track.artist, title)
+        swapped_artist = _text_score(track.title, artist)
+        if swapped_title >= 0.80 and swapped_artist >= 0.80:
+            title_score, artist_score = swapped_title, swapped_artist
+        elif artist_score < 0.55:
+            return 0.0
+        base = title_score * 0.55 + artist_score * 0.45
+    else:
+        base = title_score * 0.90
+
+    src_variants = _variants(f"{track.title} {track.artist}")
+    cand_variants = _variants(f"{title} {artist} {album}")
+    unexpected = cand_variants - src_variants
+    if unexpected:
+        base -= 0.40
+    elif src_variants and (src_variants & cand_variants):
+        base += 0.05
+
+    base += _duration_bonus(track.duration, duration)
+
+    low_album = album.lower()
+    if album and not any(word in low_album for word in COMPILATION_WORDS):
+        if not ALBUM_SUFFIX.search(album):
+            base += 0.05
+    return base
+
+
+def _pick_best(track: Track, candidates: list[tuple[float, dict]]) -> dict | None:
+    if not candidates:
+        return None
+    best_score, best = max(candidates, key=lambda item: item[0])
+    return best if best_score >= MIN_MATCH_SCORE else None
+
+
+def _itunes_search(term: str) -> list[dict]:
+    response = session.get(ITUNES_URL, params={"term": term, "entity": "song", "limit": 15}, timeout=12)
+    response.raise_for_status()
+    return response.json().get("results", [])
+
+
+def _itunes_candidates(track: Track, results: list[dict], *, loose_artist: bool = False) -> list[tuple[float, dict]]:
+    scored = []
+    probe_track = replace(track, artist="") if loose_artist else track
+    raw_source = f"{track.artist} {track.title}".lower()
+    for item in results:
+        title = item.get("trackName") or ""
+        artist = item.get("artistName") or ""
+        raw_album = item.get("collectionName") or ""
+        duration = int((item.get("trackTimeMillis") or 0) // 1000)
+        if loose_artist and track.artist:
+            if not any(tok in raw_source for tok in normalize(artist).split() if len(tok) >= 3):
+                continue
+        score = score_candidate(probe_track, title, artist, raw_album, duration)
+        if score >= MIN_MATCH_SCORE:
+            scored.append(
+                (
+                    score,
+                    {
+                        "title": title,
+                        "artist": artist,
+                        "album": clean_album(raw_album),
+                        "genre": item.get("primaryGenreName") or "",
+                        "art_url": (item.get("artworkUrl100") or "").replace("100x100bb", "1200x1200bb"),
+                    },
+                )
+            )
+    return scored
+
+
+def itunes(track: Track) -> dict | None:
+    title = clean_query(track.title)
+    artist = clean_query(track.artist)
+    if not title:
+        return None
+    term = f"{artist} {title}".strip()
+    best = _pick_best(track, _itunes_candidates(track, _itunes_search(term)))
+    if best is not None or not artist:
+        return best
+    # Fallback: uploader may be a re-upload channel, retry with cleaned title alone
+    return _pick_best(track, _itunes_candidates(track, _itunes_search(title), loose_artist=True))
+
+
+def _deezer_search(query: str) -> list[dict]:
+    response = session.get(DEEZER_URL, params={"q": query, "limit": 15}, timeout=12)
+    response.raise_for_status()
+    return response.json().get("data", [])
+
+
+def _deezer_genre(album_id: int | None) -> str:
+    if not album_id:
+        return ""
+    try:
+        response = session.get(DEEZER_ALBUM_URL.format(album_id), timeout=8)
+        if response.ok:
+            genres = (response.json().get("genres") or {}).get("data") or []
+            if genres:
+                return genres[0].get("name") or ""
+    except requests.RequestException:
+        pass
+    return ""
+
+
+def _deezer_candidates(track: Track, results: list[dict], *, loose_artist: bool = False) -> list[tuple[float, dict]]:
+    scored = []
+    probe_track = replace(track, artist="") if loose_artist else track
+    raw_source = f"{track.artist} {track.title}".lower()
+    for item in results:
+        title = item.get("title") or ""
+        artist = (item.get("artist") or {}).get("name") or ""
+        album_obj = item.get("album") or {}
+        raw_album = album_obj.get("title") or ""
+        duration = int(item.get("duration") or 0)
+        if loose_artist and track.artist:
+            if not any(tok in raw_source for tok in normalize(artist).split() if len(tok) >= 3):
+                continue
+        score = score_candidate(probe_track, title, artist, raw_album, duration)
+        if score >= MIN_MATCH_SCORE:
+            scored.append(
+                (
+                    score,
+                    {
+                        "title": title,
+                        "artist": artist,
+                        "album": clean_album(raw_album),
+                        "genre": "",
+                        "art_url": album_obj.get("cover_xl") or album_obj.get("cover_big") or "",
+                        "_album_id": album_obj.get("id"),
+                    },
+                )
+            )
+    return scored
+
+
+def deezer(track: Track) -> dict | None:
+    title = clean_query(track.title)
+    artist = clean_query(track.artist)
+    if not title:
+        return None
+    query = f'artist:"{artist}" track:"{title}"' if artist else title
+    best = _pick_best(track, _deezer_candidates(track, _deezer_search(query)))
+    if best is None and artist:
+        best = _pick_best(track, _deezer_candidates(track, _deezer_search(f"{artist} {title}")))
+    if best is None and artist:
+        best = _pick_best(track, _deezer_candidates(track, _deezer_search(title), loose_artist=True))
+    if best is None:
+        return None
+    album_id = best.pop("_album_id", None)
+    if not best["genre"]:
+        best["genre"] = _deezer_genre(album_id)
+    return best
 
 
 def _throttled_get(url: str, **params) -> requests.Response:
@@ -99,62 +371,82 @@ def _quote(text: str) -> str:
 
 
 def pick_release(releases: list[dict]) -> dict:
+    best, best_rank = {}, -1
     for release in releases:
-        if release.get("status") == "Official" and release.get("release-group", {}).get("primary-type") in RELEASE_TYPES:
-            return release
-    return releases[0] if releases else {}
+        rank = 0
+        if release.get("status") == "Official":
+            ptype = release.get("release-group", {}).get("primary-type", "")
+            rank = RELEASE_PRIORITY.get(ptype, 0) + (1 if ptype in RELEASE_PRIORITY else 0)
+        if rank > best_rank:
+            best, best_rank = release, rank
+    return best or (releases[0] if releases else {})
 
 
 def _cover_url(release_id: str | None) -> str:
     if not release_id:
         return ""
     url = CAA_URL.format(release_id)
-    return url if session.head(url, allow_redirects=True, timeout=15).ok else ""
+    try:
+        return url if session.head(url, allow_redirects=True, timeout=10).ok else ""
+    except requests.RequestException:
+        return ""
+
+
+DECADE_TAG = re.compile(r"^\d{2,4}s$")
+
+
+def _pick_mb_genre(tags: list[dict]) -> str:
+    for tag in sorted(tags, key=lambda t: -t.get("count", 0)):
+        name = (tag.get("name") or "").strip()
+        low = name.lower()
+        if name and low not in JUNK_TAGS and not low.isdigit() and not DECADE_TAG.match(low):
+            return name.title()
+    return ""
 
 
 def musicbrainz(track: Track) -> dict | None:
-    query = f"recording:{_quote(track.title)}"
-    if track.artist:
-        query += f" AND artist:{_quote(track.artist)}"
-    recordings = _throttled_get(MB_URL, query=query, fmt="json", limit=5).json().get("recordings", [])
-    if not recordings or int(recordings[0].get("score", 0)) < MB_MIN_SCORE:
+    title = clean_query(track.title)
+    artist = clean_query(track.artist)
+    if not title:
         return None
-    recording = recordings[0]
-    release = pick_release(recording.get("releases", []))
-    tags = sorted(recording.get("tags", []), key=lambda t: -t.get("count", 0))
+    query = f"recording:{_quote(title)}"
+    if artist:
+        query += f" AND artist:{_quote(artist)}"
+    recordings = _throttled_get(MB_URL, query=query, fmt="json", limit=10).json().get("recordings", [])
+    scored = []
+    for recording in recordings:
+        if int(recording.get("score", 0)) < MB_MIN_SCORE:
+            continue
+        rec_title = recording.get("title") or ""
+        rec_artist = "".join(c["name"] + c.get("joinphrase", "") for c in recording.get("artist-credit") or [])
+        release = pick_release(recording.get("releases", []))
+        album = release.get("title", "")
+        duration = int((recording.get("length") or 0) // 1000)
+        score = score_candidate(track, rec_title, rec_artist, album, duration)
+        if score >= MIN_MATCH_SCORE:
+            scored.append((score, (rec_title, rec_artist, release, recording.get("tags", []))))
+    best = _pick_best(track, scored)
+    if best is None:
+        return None
+    rec_title, rec_artist, release, tags = best
     return {
-        "title": recording["title"],
-        "artist": "".join(c["name"] + c.get("joinphrase", "") for c in recording["artist-credit"]),
-        "album": release.get("title", ""),
-        "genre": tags[0]["name"].title() if tags else "",
+        "title": rec_title,
+        "artist": rec_artist,
+        "album": clean_album(release.get("title", "")),
+        "genre": _pick_mb_genre(tags),
         "art_url": _cover_url(release.get("id")),
     }
 
 
-def itunes(track: Track) -> dict | None:
-    if not track.artist:
-        return None
-    response = session.get(ITUNES_URL, params={"term": f"{track.artist} {track.title}", "entity": "song", "limit": 10}, timeout=15)
-    response.raise_for_status()
-    for result in response.json().get("results", []):
-        if similar(result.get("trackName", ""), track.title) and similar(result.get("artistName", ""), track.artist):
-            return {
-                "title": result["trackName"],
-                "artist": result["artistName"],
-                "album": result.get("collectionName", ""),
-                "genre": result.get("primaryGenreName", ""),
-                "art_url": result.get("artworkUrl100", "").replace("100x100bb", "1200x1200bb"),
-            }
-    return None
-
-
-PROVIDERS = {"MusicBrainz": musicbrainz, "iTunes": itunes}
+PROVIDERS = {"iTunes": itunes, "Deezer": deezer, "MusicBrainz": musicbrainz}
 NO_MATCH = "No match"
 
 
 def enrich(track: Track) -> Track:
     found, matched = {}, []
     for name, provider in PROVIDERS.items():
+        if all(found.get(field) for field in ENRICH_FIELDS):
+            break
         try:
             result = provider(track)
         except Exception as e:
