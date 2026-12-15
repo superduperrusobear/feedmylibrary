@@ -40,9 +40,9 @@ Commands read like a shell: `<command> <target> <verb> [value]`, and `no <verb>`
 
 | Command | Result |
 |---|---|
-| `<link>` | Card with detected fields and cover |
-| `<link> a=Ola Runt l=IDCILY lib=mix` | Card with those fields set |
-| reply to a card: `g=Hip-Hop t=-` | Edit the card (`-` clears a field) |
+| `<link>` | Card with detected fields, cover and quick edit buttons (Artist, Title, Album, Genre, Library) |
+| `<link> a=Ola Runt l=IDCILY lib=mix` | Card with those fields pre-filled |
+| tap a card button, or reply `g=Hip-Hop t=-` | Edit any field (`-` clears a field) |
 | `/s` | Save the card |
 | `/s <link>` | Probe and save in one step |
 | `/l` | Retry the metadata lookup |

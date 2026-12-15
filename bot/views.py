@@ -1,6 +1,6 @@
 from html import escape
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
 from core.accounts import window_label
@@ -22,6 +22,7 @@ REVIEW = "⏳ Waiting for review"
 REJECTED = "❌ Rejected"
 
 TRACK_FIELDS = ("title", "artist", "album", "genre")
+EDIT_FIELDS = ("artist", "title", "album", "genre", "library")
 NO_CARD = "no open card"
 HINT = "send a link"
 CLOSED = "closed"
@@ -365,8 +366,24 @@ def pick_controls(key: int) -> InlineKeyboardMarkup:
 
 def controls(job_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        [[_button("✅ Save", "save", job_id), _button("🔄 Lookup", "lookup", job_id), _button("✖ Cancel", "cancel", job_id)]]
+        [
+            [_button("✅ Save", "save", job_id), _button("🔄 Lookup", "lookup", job_id), _button("✖ Cancel", "cancel", job_id)],
+            [_button("🎤 Artist", "edit_artist", job_id), _button("🎵 Title", "edit_title", job_id), _button("💿 Album", "edit_album", job_id)],
+            [_button("🏷 Genre", "edit_genre", job_id), _button("📁 Library", "edit_library", job_id)],
+        ]
     )
+
+
+def edit_prompt(field: str, current: str = "", writable: list[str] | None = None) -> dict:
+    cur = f" (current: {current})" if current else ""
+    if field == "library":
+        extra = f"\nyours: {', '.join(writable)}" if writable else ""
+        placeholder = "library name"
+        text = f"Send library name{cur}{extra}"
+    else:
+        placeholder = f"new {field} (or - to clear)"
+        text = f"Send new {field}{cur} — or - to clear"
+    return {"text": text, "reply_markup": ForceReply(selective=True, input_field_placeholder=placeholder)}
 
 
 def server_text(stats: dict, max_size: int | None, lease: int, jellyfin: bool) -> dict:

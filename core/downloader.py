@@ -6,7 +6,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from core import net
-from core.errors import is_permanent_ytdlp
+from core.errors import AppError, is_permanent_ytdlp
 from core.probe import AUDIO_FORMAT, VIDEO_FORMAT, ytdlp_opts
 
 RETRY_DELAYS = (2, 5)
@@ -25,7 +25,12 @@ def _fetch(url: str, opts: dict, max_filesize: int | None = None) -> Path:
             try:
                 with YoutubeDL(ytdlp_opts(**extra)) as ydl:
                     info = ydl.extract_info(url, download=True)
-                return Path(info["requested_downloads"][0]["filepath"])
+                downloads = (info or {}).get("requested_downloads") or []
+                if not downloads or not downloads[0].get("filepath"):
+                    if max_filesize:
+                        raise AppError("exceeds size or quota limit")
+                    raise AppError("download failed")
+                return Path(downloads[0]["filepath"])
             except DownloadError as e:
                 if is_permanent_ytdlp(e) or attempt >= len(RETRY_DELAYS):
                     raise

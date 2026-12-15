@@ -103,3 +103,59 @@ def test_user_audio_and_video_shorthand_commands(admin):
     _run(commands.on_user, admin, str(pal.id), "v", "no", "quota")
     cleared = users.get(pal.id)
     assert (cleared.audio_max_bytes, cleared.audio_quota_bytes, cleared.video_max_bytes, cleared.video_quota_bytes) == (None, None, None, None)
+
+
+def test_card_button_edit_flow(admin):
+    from types import SimpleNamespace
+    from bot import cards
+    from core.models import Track
+    from database import jobs, libraries
+
+    class FakeBot:
+        def __init__(self):
+            self.captions = []
+            self.deleted = []
+
+        async def edit_message_caption(self, **kw):
+            self.captions.append(kw)
+
+        async def delete_message(self, chat_id, message_id):
+            self.deleted.append((chat_id, message_id))
+
+    class FakeMsg:
+        def __init__(self, text="", message_id=10):
+            self.text = text
+            self.chat_id = 1
+            self.message_id = message_id
+            self.reply_to_message = None
+            self.replies = []
+
+        async def reply_text(self, **kw):
+            self.replies.append(kw)
+            return SimpleNamespace(message_id=99)
+
+    home = libraries.default_for(admin.id)
+    mix = accounts.create_library(admin, "mix", "public")
+    job = jobs.create(admin.id, home.id, 1, Track(source_url="https://example.com/1", artist="Old", title="Song"))
+    jobs.set_message(job, 50)
+
+    ctx = SimpleNamespace(bot=FakeBot(), user_data={})
+    card_msg = FakeMsg()
+    asyncio.run(cards.start_edit(card_msg, ctx, admin, job, "artist"))
+    assert "Old" in card_msg.replies[0]["text"]
+
+    upd = SimpleNamespace(effective_message=FakeMsg("New Artist"))
+    asyncio.run(cards.on_text.__wrapped__(upd, ctx, admin))
+    assert jobs.get(job.id).track.artist == "New Artist"
+    assert (1, 99) in ctx.bot.deleted
+
+    asyncio.run(cards.start_edit(card_msg, ctx, admin, jobs.get(job.id), "library"))
+    assert "mix" in card_msg.replies[-1]["text"]
+    upd_lib = SimpleNamespace(effective_message=FakeMsg("mix"))
+    asyncio.run(cards.on_text.__wrapped__(upd_lib, ctx, admin))
+    assert jobs.get(job.id).library_id == mix.id
+
+    asyncio.run(cards.start_edit(card_msg, ctx, admin, jobs.get(job.id), "artist"))
+    upd_clear = SimpleNamespace(effective_message=FakeMsg("-"))
+    asyncio.run(cards.on_text.__wrapped__(upd_clear, ctx, admin))
+    assert jobs.get(job.id).track.artist == ""

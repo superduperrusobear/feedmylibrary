@@ -12,6 +12,7 @@ BASE_OPTS = {
     "no_warnings": True,
     "noprogress": True,
     "noplaylist": True,
+    "socket_timeout": 30,
     "retries": 3,
     "fragment_retries": 3,
     "sleep_interval_requests": 1,
@@ -44,4 +45,6 @@ def probe(url: str, fmt: str = AUDIO_FORMAT) -> dict:
             time.sleep(PROBE_RETRY_DELAYS[attempt])
     if info.get("_type") == "playlist":
         raise AppError("playlists are not supported")
+    if info.get("is_live"):
+        raise AppError("livestreams are not supported")
     return info

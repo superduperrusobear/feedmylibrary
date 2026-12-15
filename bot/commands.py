@@ -8,7 +8,7 @@ from telegram.ext import ContextTypes
 import config
 from bot import jellyfin, notify, views
 from bot.auth import admin_only, current_user, display_name, registered
-from bot.cards import do_cancel, render, run_on_open_job
+from bot.cards import clear_edit, do_cancel, render, run_on_open_job
 from core import accounts, layout, storage
 from core import jellyfin as core_jellyfin
 from core import videos as core_videos
@@ -76,6 +76,7 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 @registered
 async def on_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
+    clear_edit(context)
     await run_on_open_job(update, context, user, do_cancel)
 
 

@@ -54,6 +54,7 @@ def test_ytdlp_opts_optional_cookies_and_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "COOKIES_FILE", missing)
     monkeypatch.setattr(config, "YTDLP_PROXY", "")
     opts = probe.ytdlp_opts()
+    assert opts["socket_timeout"] == 30
     assert "cookiefile" not in opts and "proxy" not in opts
 
     missing.write_text("# Netscape HTTP Cookie File\n")
@@ -61,3 +62,45 @@ def test_ytdlp_opts_optional_cookies_and_proxy(tmp_path, monkeypatch):
     opts = probe.ytdlp_opts()
     assert opts["cookiefile"] == str(missing)
     assert opts["proxy"] == "socks5://127.0.0.1:1080"
+
+
+def test_probe_rejects_livestreams(monkeypatch):
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def extract_info(self, url, download=False):
+            return {"title": "Live Radio", "is_live": True}
+
+    monkeypatch.setattr(net, "require_public_url", lambda url: url)
+    monkeypatch.setattr(probe, "YoutubeDL", FakeYDL)
+    with pytest.raises(AppError, match="livestreams are not supported"):
+        probe.probe("https://example.com/live")
+
+
+def test_downloader_handles_silent_max_filesize_abort(tmp_path, monkeypatch):
+    from core import downloader
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"id": "abc", "requested_downloads": []}
+
+    monkeypatch.setattr(net, "require_public_url", lambda url: url)
+    monkeypatch.setattr(downloader, "YoutubeDL", FakeYDL)
+    with pytest.raises(AppError, match="exceeds size or quota limit"):
+        downloader.download("https://example.com/big", tmp_path, max_filesize=100)

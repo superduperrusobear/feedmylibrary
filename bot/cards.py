@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from telegram import Bot, InputMediaPhoto, Message, Update
 from telegram.constants import ChatAction
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
 import config
@@ -20,6 +20,7 @@ from database.jobs import Job
 from database.users import User
 
 MAX_LINKS = 5
+EDITING = "editing"
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +99,21 @@ async def do_set(bot: Bot, user: User, job: Job, fields: dict[str, str]) -> None
     await render(bot, job, views.READY)
 
 
+async def start_edit(message: Message, context: ContextTypes.DEFAULT_TYPE, user: User, job: Job, field: str) -> None:
+    if field == "library":
+        library = libraries.get(job.library_id)
+        current = library.name if library else ""
+        writable = [row["name"] for row in libraries.listing(user.id) if row["role"] in libraries.WRITE_ROLES]
+        sent = await message.reply_text(**views.edit_prompt(field, current, writable))
+    else:
+        sent = await message.reply_text(**views.edit_prompt(field, getattr(job.track, field, "")))
+    context.user_data[EDITING] = (job.id, field, sent.message_id)
+
+
+def clear_edit(context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data.pop(EDITING, None)
+
+
 JOB_ACTIONS = {"save": do_save, "lookup": do_lookup, "cancel": do_cancel}
 
 
@@ -113,8 +129,10 @@ async def own_open_job(message: Message, user: User) -> Job | None:
 @registered
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
     message = update.effective_message
-    links, fields = parse.urls(message.text), parse.fields(message.text)
+    links = parse.urls(message.text)
     if links:
+        clear_edit(context)
+        fields = parse.fields(message.text)
         if len(links) > MAX_LINKS:
             raise AppError(f"send at most {MAX_LINKS} links at a time")
         for url in links:
@@ -123,6 +141,24 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User
             else:
                 await new_card(context.bot, message, user, url, fields)
         return
+    pending = context.user_data.pop(EDITING, None)
+    if pending is not None:
+        job_id, field, prompt_id = pending
+        try:
+            await context.bot.delete_message(message.chat_id, prompt_id)
+        except TelegramError:
+            pass
+        job = jobs.get(job_id)
+        if job is None or job.user_id != user.id or not job.open:
+            await message.reply_text(views.NO_CARD)
+            return
+        raw = message.text.strip()
+        value = "" if raw == parse.CLEAR else raw
+        if field == "library" and not value:
+            raise AppError("library name cannot be empty")
+        await do_set(context.bot, user, job, {field: value})
+        return
+    fields = parse.fields(message.text)
     if not fields:
         await message.reply_text(views.HINT)
         return
@@ -133,6 +169,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User
 
 @registered
 async def on_save(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User) -> None:
+    clear_edit(context)
     message = update.effective_message
     links = parse.urls(message.text)
     if not links:

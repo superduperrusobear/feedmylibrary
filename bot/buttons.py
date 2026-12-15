@@ -11,12 +11,22 @@ from database.users import User
 
 
 async def _job_action(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: User, job_id: int, action: str) -> None:
+    cards.clear_edit(context)
     job = jobs.get(job_id)
     if job is None or job.user_id != user.id or not job.open:
         await query.answer(views.CLOSED)
         return
     await query.answer()
     await cards.JOB_ACTIONS[action](context.bot, user, job)
+
+
+async def _edit_action(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: User, job_id: int, field: str) -> None:
+    job = jobs.get(job_id)
+    if job is None or job.user_id != user.id or not job.open:
+        await query.answer(views.CLOSED)
+        return
+    await query.answer()
+    await cards.start_edit(query.message, context, user, job, field)
 
 
 async def _request(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: User, request_id: int, allow: bool) -> None:
@@ -73,6 +83,13 @@ def _job(action: str):
     return handler
 
 
+def _edit(field: str):
+    async def handler(query, context, user, item_id):
+        await _edit_action(query, context, user, item_id, field)
+
+    return handler
+
+
 def _flag(handler, value: bool):
     async def wrapped(query, context, user, item_id):
         await handler(query, context, user, item_id, value)
@@ -82,6 +99,7 @@ def _flag(handler, value: bool):
 
 HANDLERS = {
     **{action: _job(action) for action in cards.JOB_ACTIONS},
+    **{f"edit_{field}": _edit(field) for field in views.EDIT_FIELDS},
     views.ALLOW: _flag(_request, True),
     views.DENY: _flag(_request, False),
     views.APPROVE: _flag(_review, True),
