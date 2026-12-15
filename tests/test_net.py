@@ -50,6 +50,9 @@ def test_allows_public_ip_and_domain(monkeypatch):
 
 
 def test_ytdlp_opts_optional_cookies_and_proxy(tmp_path, monkeypatch):
+    import io
+    from yt_dlp import YoutubeDL
+
     missing = tmp_path / "cookies.txt"
     monkeypatch.setattr(config, "COOKIES_FILE", missing)
     monkeypatch.setattr(config, "YTDLP_PROXY", "")
@@ -57,11 +60,15 @@ def test_ytdlp_opts_optional_cookies_and_proxy(tmp_path, monkeypatch):
     assert opts["socket_timeout"] == 30
     assert "cookiefile" not in opts and "proxy" not in opts
 
-    missing.write_text("# Netscape HTTP Cookie File\n")
+    content = "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t0\tfoo\tbar\n"
+    missing.write_text(content)
     monkeypatch.setattr(config, "YTDLP_PROXY", "socks5://127.0.0.1:1080")
     opts = probe.ytdlp_opts()
-    assert opts["cookiefile"] == str(missing)
+    assert isinstance(opts["cookiefile"], io.StringIO)
     assert opts["proxy"] == "socks5://127.0.0.1:1080"
+    with YoutubeDL(opts) as ydl:
+        assert [(c.domain, c.name, c.value) for c in ydl.cookiejar] == [(".example.com", "foo", "bar")]
+    assert missing.read_text() == content
 
 
 def test_probe_rejects_livestreams(monkeypatch):
