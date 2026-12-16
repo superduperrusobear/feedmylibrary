@@ -39,6 +39,17 @@ def test_blocks_domain_resolving_to_private_ip(monkeypatch):
         net.require_public_url("https://rebind.example.com/video")
 
 
+def test_normalizes_social_embed_domains(monkeypatch):
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.244.42.1", port))],
+    )
+    assert net.require_public_url("https://fxtwitter.com/user/status/123") == "https://x.com/user/status/123"
+    assert net.require_public_url("https://fixupx.com/user/status/123") == "https://x.com/user/status/123"
+    assert net.require_public_url("https://ddinstagram.com/reel/abc/") == "https://www.instagram.com/reel/abc/"
+
+
 def test_allows_public_ip_and_domain(monkeypatch):
     assert net.require_public_url("https://1.1.1.1/test") == "https://1.1.1.1/test"
     monkeypatch.setattr(

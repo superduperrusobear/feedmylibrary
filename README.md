@@ -90,6 +90,7 @@ Keys: `a` artist, `t` title, `l` album, `g` genre, `lib` library.
 | `/max 250M` / `/max no` | Downloads larger than this wait for admin approval |
 | `/pm <text>` | Message every user. Send a photo with `/pm <text>` as caption to include it |
 | `/lease 4h` / `/lease inf` / `/lease no` | Default lease; `no` means send only |
+| `/cookies` | List loaded cookie files; attach a Netscape `.txt` with caption `/cookies x` (or `youtube`, `ig`) to add/update; `/cookies no [site]` removes |
 | `/paths` | Where everything is stored, and whether it is writable |
 | `/log [id]` | Audit log |
 
@@ -117,7 +118,7 @@ Copy `.env.example` to `.env`. It only holds what the bot cannot know on its own
 | `MEDIA_DIR` | The one folder holding `music/` and `videos/`. In Docker it is mounted at `/media` in both the bot and Jellyfin |
 | `DB_PATH` | SQLite database |
 | `USER_AGENT` | MusicBrainz requires a contact URL or email |
-| `COOKIES_FILE` | Optional Netscape-format `cookies.txt` for yt-dlp (defaults to `cookies.txt` next to the database if present) |
+| `COOKIES_FILE` | Optional Netscape-format `cookies.txt` for yt-dlp (defaults to `cookies.txt` and `cookies/*.txt` next to the database; can also be uploaded in Telegram via `/cookies`) |
 | `YTDLP_PROXY` | Optional HTTP/SOCKS proxy URL for yt-dlp only |
 | `JELLYFIN_URL` | How the bot reaches Jellyfin. Leave empty to disable the integration |
 | `JELLYFIN_PUBLIC_URL` | Address users open; sent with their login |

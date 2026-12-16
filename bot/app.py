@@ -30,9 +30,11 @@ COMMANDS = {
     ("lease",): commands.on_lease,
     ("v", "videos"): videos.on_videos,
     ("paths",): commands.on_paths,
+    ("cookies",): commands.on_cookies,
     ("log",): commands.on_log,
 }
 PM_CAPTION = r"^/pm(\s|$)"
+COOKIES_CAPTION = r"^/cookies(\s|$)"
 SWEEP_SECONDS = 300
 
 log = logging.getLogger(__name__)
@@ -80,6 +82,7 @@ def run() -> None:
     for names, handler in COMMANDS.items():
         app.add_handler(CommandHandler(list(names), handler, filters=private))
     app.add_handler(MessageHandler(private & filters.PHOTO & filters.CaptionRegex(PM_CAPTION), commands.on_pm))
+    app.add_handler(MessageHandler(private & filters.Document.ALL & filters.CaptionRegex(COOKIES_CAPTION), commands.on_cookies))
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, cards.on_text))
     app.add_handler(CallbackQueryHandler(buttons.on_button))
     app.run_polling()

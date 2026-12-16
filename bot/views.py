@@ -106,6 +106,7 @@ ADMIN_USAGE = [
     ("/lease 4h", "default lease"),
     ("/lease no", "default: send only"),
     ("/paths", "where everything is stored"),
+    ("/cookies [site]", "list or attach cookies.txt (no [site] removes)"),
     ("/max 250M", "review larger downloads"),
     ("/max no", "no review"),
     ("/pm <text>", "message everyone"),
@@ -428,3 +429,9 @@ def jellyfin_synced(result) -> dict:
 def paths_text(rows: list[tuple[str, str]], problems: list[str]) -> dict:
     status = "\n".join(f"❌ {escape(problem)}" for problem in problems) or "✅ all writable"
     return _html(f"<b>paths</b>\n{_mono(_pairs(rows))}\n{status}")
+
+
+def cookies_text(rows: list[tuple[str, int]]) -> dict:
+    if not rows:
+        return done("no cookies loaded — send a Netscape .txt file with caption /cookies [site]")
+    return _html("<b>cookies</b>\n" + _mono(_pairs([(name, f"{count} entries") for name, count in rows])))

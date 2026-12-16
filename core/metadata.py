@@ -37,6 +37,7 @@ TRAILING_PIPE = re.compile(
     r"\s*(?:\||//)\s*(?:official|lyrics?|audio|video|music\s*video|4k|hd|hq|vevo|worldstar|lyrical\s+lemonade).*$",
     re.I,
 )
+SHORT_LINKS = re.compile(r"https?://t\.co/\S+", re.I)
 FEAT_BRACKET = re.compile(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|w/)\s+[^\)\]]+[\)\]]", re.I)
 FEAT_TRAILING = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.+$", re.I)
 PROD_TRAILING = re.compile(r"\s+(?:prod\.?\s+by|prod\.?)\s+.+$", re.I)
@@ -98,6 +99,7 @@ _last_call = 0.0
 
 
 def clean(text: str) -> str:
+    text = SHORT_LINKS.sub("", text)
     text = JUNK.sub("", text)
     text = TRAILING_PIPE.sub("", text)
     return " ".join(text.split())

@@ -16,7 +16,7 @@ _slots = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
 
 
 def _fetch(url: str, opts: dict, max_filesize: int | None = None) -> Path:
-    net.require_public_url(url)
+    url = net.require_public_url(url)
     extra = dict(opts)
     if max_filesize and max_filesize > 0:
         extra["max_filesize"] = max_filesize

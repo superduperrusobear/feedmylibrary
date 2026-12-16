@@ -1,6 +1,8 @@
 import asyncio
 import logging
 
+from pathlib import Path
+
 from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
@@ -9,7 +11,7 @@ import config
 from bot import jellyfin, notify, views
 from bot.auth import admin_only, current_user, display_name, registered
 from bot.cards import clear_edit, do_cancel, render, run_on_open_job
-from core import accounts, layout, storage
+from core import accounts, cookies, layout, storage
 from core import jellyfin as core_jellyfin
 from core import videos as core_videos
 from core.errors import NO_PERMISSION, AppError
@@ -330,6 +332,44 @@ async def on_pm(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User)
 @admin_only
 async def on_paths(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
     await _reply(update, views.paths_text(layout.mapping(), layout.problems()))
+
+
+@admin_only
+async def on_cookies(update: Update, context: ContextTypes.DEFAULT_TYPE, admin: User) -> None:
+    message = update.effective_message
+    args = list(context.args) if context.args is not None else (message.text or message.caption or "").split()[1:]
+    reply = getattr(message, "reply_to_message", None)
+    doc_msg = message if getattr(message, "document", None) else (reply if reply and getattr(reply, "document", None) else None)
+    if doc_msg is not None:
+        doc = doc_msg.document
+        try:
+            if doc.file_size and doc.file_size > cookies.MAX_BYTES:
+                raise AppError("cookies file is too large (max 1M)")
+            tg_file = await doc.get_file()
+            data = bytes(await tg_file.download_as_bytearray())
+            raw_name = args[0] if args else (Path(doc.file_name).stem if doc.file_name else "default")
+            saved_name, count = await asyncio.to_thread(cookies.save_source, raw_name, data)
+            audit.log(admin.id, audit.COOKIES, f"{saved_name} ({count})")
+            payload = views.done(f"✅ saved cookies {saved_name} ({count} entries)")
+        except AppError as e:
+            payload = views.error_text(e)
+        if doc_msg is not message:
+            try:
+                await doc_msg.delete()
+            except (TelegramError, AttributeError):
+                pass
+        await _delete_and_send(update, payload)
+        return
+    if not args:
+        await _reply(update, views.cookies_text(cookies.list_sources()))
+        return
+    if args[0].lower() in OFF_WORDS:
+        target_name = args[1] if len(args) > 1 else None
+        removed = cookies.remove_source(target_name)
+        audit.log(admin.id, audit.COOKIES, f"removed {target_name or 'all'}")
+        await _reply(update, views.done(f"removed {removed} cookie files" if not target_name else f"removed cookies {target_name}"))
+        return
+    raise AppError("attach a Netscape cookies.txt file with caption /cookies [site], or /cookies no [site]")
 
 
 @admin_only

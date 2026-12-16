@@ -20,6 +20,7 @@ DB_PATH = Path(_env("DB_PATH", "data/feedmylibrary.db"))
 
 USER_AGENT = _env("USER_AGENT", "feedmylibrary/0.1")
 COOKIES_FILE = Path(_env("COOKIES_FILE")) if _env("COOKIES_FILE") else DB_PATH.parent / "cookies.txt"
+COOKIES_DIR = DB_PATH.parent / "cookies"
 YTDLP_PROXY = _env("YTDLP_PROXY")
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")

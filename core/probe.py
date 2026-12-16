@@ -1,15 +1,11 @@
-import io
-import logging
 import time
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 import config
-from core import net
+from core import cookies, net
 from core.errors import AppError, is_permanent_ytdlp
-
-log = logging.getLogger(__name__)
 
 BASE_OPTS = {
     "quiet": True,
@@ -28,19 +24,16 @@ PROBE_RETRY_DELAYS = (1, 3)
 
 def ytdlp_opts(**extra) -> dict:
     opts = {**BASE_OPTS, **extra}
-    cookies = config.cookies_file()
-    if cookies is not None:
-        try:
-            opts["cookiefile"] = io.StringIO(cookies.read_text(encoding="utf-8", errors="replace"))
-        except OSError as e:
-            log.warning("cannot read cookies file %s: %s", cookies, e)
+    stream = cookies.merged_stream()
+    if stream is not None:
+        opts["cookiefile"] = stream
     if config.YTDLP_PROXY:
         opts["proxy"] = config.YTDLP_PROXY
     return opts
 
 
 def probe(url: str, fmt: str = AUDIO_FORMAT) -> dict:
-    net.require_public_url(url)
+    url = net.require_public_url(url)
     for attempt in range(len(PROBE_RETRY_DELAYS) + 1):
         try:
             with YoutubeDL(ytdlp_opts(format=fmt)) as ydl:
